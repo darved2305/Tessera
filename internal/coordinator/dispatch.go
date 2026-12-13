@@ -78,6 +78,7 @@ type attempt struct {
 	shape         shape
 	work          scheduler.Work
 	expectedReuse int
+	predicted     time.Duration
 	generated     atomic.Int32
 }
 
@@ -98,6 +99,7 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 	failures := make(map[sessionID]time.Time)
 	var previous error
 	for number := 1; ; {
+		arrived := time.Now()
 		current, err := c.reserve(ctx, wanted, failures)
 		if err != nil {
 			return Answer{Attempts: number - 1}, errors.Join(err, previous)
@@ -107,7 +109,8 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 			return emit(string(current.worker), number, output)
 		})
 		answer.Worker, answer.Attempts = string(current.worker), number
-		details := []any{"worker", current.worker, "attempt", number, "duration", time.Since(started).Round(time.Millisecond)}
+		details := []any{"worker", current.worker, "attempt", number, "duration", time.Since(started).Round(time.Millisecond),
+			"predicted", current.predicted.Round(time.Millisecond), "queued", started.Sub(arrived).Round(time.Millisecond)}
 		if err == nil {
 			logger.Info("request completed", append(details, "prompt_tokens", answer.Finished.PromptTokens, "generated_tokens", answer.Finished.GeneratedTokens)...)
 			return answer, nil
@@ -514,6 +517,7 @@ func (m *membership) offer(now time.Time, policy scheduler.Policy, available can
 		shape:         w.shape,
 		work:          estimate,
 		expectedReuse: chosen.reusableBytes(w.shape),
+		predicted:     choice.Finish,
 	}
 	chosen.attempts[reserved.id] = reserved
 	return reserved

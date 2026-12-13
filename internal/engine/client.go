@@ -1,0 +1,344 @@
+package engine
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const (
+	probeTimeout     = 2 * time.Second
+	maxResponseBytes = 8 << 20
+	maxEventBytes    = 1 << 20
+)
+
+var ErrIncompleteStream = errors.New("inference stream ended before completion")
+
+type Client struct {
+	address string
+	key     string
+	http    *http.Client
+}
+
+type Properties struct {
+	Build          string
+	ModelPath      string
+	Quantization   string
+	Slots          int
+	ContextPerSlot int
+}
+
+type StatusError struct {
+	Status  int
+	Message string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("inference engine returned status %d: %s", e.Status, e.Message)
+}
+
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type ChatRequest struct {
+	Messages    []Message
+	MaxTokens   int
+	Temperature float64
+}
+
+type CompletionRequest struct {
+	Prompt      []int
+	MaxTokens   int
+	ReusePrefix bool
+}
+
+type Timings struct {
+	CachedPromptTokens    int     `json:"cache_n"`
+	ProcessedPromptTokens int     `json:"prompt_n"`
+	PromptMS              float64 `json:"prompt_ms"`
+	PromptPerSecond       float64 `json:"prompt_per_second"`
+	GeneratedTokens       int     `json:"predicted_n"`
+	GenerationMS          float64 `json:"predicted_ms"`
+	GenerationPerSecond   float64 `json:"predicted_per_second"`
+}
+
+type Result struct {
+	Timings          Timings
+	TextChunks       int
+	FirstVisibleText *time.Duration
+	Elapsed          time.Duration
+}
+
+func newClient(address, key string) *Client {
+	return &Client{
+		address: address,
+		key:     key,
+		http: &http.Client{Transport: &http.Transport{
+			MaxIdleConnsPerHost: 64,
+			IdleConnTimeout:     30 * time.Second,
+		}},
+	}
+}
+
+func (c *Client) Ready(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.address+"/health", nil)
+	if err != nil {
+		return false, err
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return false, nil
+	}
+	defer response.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(response.Body, maxEventBytes))
+	switch response.StatusCode {
+	case http.StatusOK:
+		return true, nil
+	case http.StatusServiceUnavailable:
+		return false, nil
+	default:
+		return false, &StatusError{Status: response.StatusCode, Message: "unexpected health response"}
+	}
+}
+
+func (c *Client) Properties(ctx context.Context) (Properties, error) {
+	var body struct {
+		Build        string `json:"build_info"`
+		ModelPath    string `json:"model_path"`
+		Quantization string `json:"model_ftype"`
+		Slots        int    `json:"total_slots"`
+		Settings     struct {
+			Context int `json:"n_ctx"`
+		} `json:"default_generation_settings"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/props", nil, &body); err != nil {
+		return Properties{}, fmt.Errorf("read engine properties: %w", err)
+	}
+	return Properties{
+		Build:          body.Build,
+		ModelPath:      body.ModelPath,
+		Quantization:   body.Quantization,
+		Slots:          body.Slots,
+		ContextPerSlot: body.Settings.Context,
+	}, nil
+}
+
+func (c *Client) BusySlots(ctx context.Context) (int, error) {
+	var slots []struct {
+		Processing bool `json:"is_processing"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/slots", nil, &slots); err != nil {
+		return 0, fmt.Errorf("read engine slots: %w", err)
+	}
+	busy := 0
+	for _, slot := range slots {
+		if slot.Processing {
+			busy++
+		}
+	}
+	return busy, nil
+}
+
+func (c *Client) Tokenize(ctx context.Context, text string) ([]int, error) {
+	var body struct {
+		Tokens []int `json:"tokens"`
+	}
+	if err := c.call(ctx, http.MethodPost, "/tokenize", map[string]any{"content": text}, &body); err != nil {
+		return nil, fmt.Errorf("tokenize text: %w", err)
+	}
+	return body.Tokens, nil
+}
+
+func (c *Client) Chat(ctx context.Context, request ChatRequest, emit func(string) error) (Result, error) {
+	result, err := c.stream(ctx, "/v1/chat/completions", map[string]any{
+		"messages":       request.Messages,
+		"max_tokens":     request.MaxTokens,
+		"temperature":    request.Temperature,
+		"stream":         true,
+		"stream_options": map[string]any{"include_usage": true},
+	}, decodeChatEvent, emit)
+	if err != nil {
+		return result, fmt.Errorf("chat completion: %w", err)
+	}
+	return result, nil
+}
+
+func (c *Client) Complete(ctx context.Context, request CompletionRequest, emit func(string) error) (Result, error) {
+	result, err := c.stream(ctx, "/completion", map[string]any{
+		"prompt":       request.Prompt,
+		"n_predict":    request.MaxTokens,
+		"cache_prompt": request.ReusePrefix,
+		"ignore_eos":   true,
+		"temperature":  0,
+		"stream":       true,
+	}, decodeCompletionEvent, emit)
+	if err != nil {
+		return result, fmt.Errorf("token completion: %w", err)
+	}
+	return result, nil
+}
+
+func (c *Client) call(ctx context.Context, method, path string, input, output any) error {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	response, err := c.send(ctx, method, path, input)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	return json.NewDecoder(io.LimitReader(response.Body, maxResponseBytes)).Decode(output)
+}
+
+func (c *Client) send(ctx context.Context, method, path string, input any) (*http.Response, error) {
+	var body io.Reader
+	if input != nil {
+		encoded, err := json.Marshal(input)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, c.address+path, body)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+c.key)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode != http.StatusOK {
+		defer response.Body.Close()
+		return nil, decodeStatusError(response)
+	}
+	return response, nil
+}
+
+func decodeStatusError(response *http.Response) error {
+	var body struct {
+		Error engineError `json:"error"`
+	}
+	failure := &StatusError{Status: response.StatusCode, Message: http.StatusText(response.StatusCode)}
+	decoder := json.NewDecoder(io.LimitReader(response.Body, maxEventBytes))
+	if decoder.Decode(&body) == nil && body.Error.Message != "" {
+		failure.Message = body.Error.Message
+	}
+	return failure
+}
+
+type engineError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type event struct {
+	text    string
+	timings *Timings
+	last    bool
+}
+
+func (c *Client) stream(ctx context.Context, path string, input any, decode func([]byte) (event, error), emit func(string) error) (Result, error) {
+	var result Result
+	started := time.Now()
+	response, err := c.send(ctx, http.MethodPost, path, input)
+	if err != nil {
+		return result, err
+	}
+	defer response.Body.Close()
+
+	scanner := bufio.NewScanner(response.Body)
+	scanner.Buffer(make([]byte, 0, 64<<10), maxEventBytes)
+	for scanner.Scan() {
+		data, isData := strings.CutPrefix(scanner.Text(), "data:")
+		if !isData {
+			continue
+		}
+		current, err := decodeEvent([]byte(strings.TrimSpace(data)), decode)
+		if err != nil {
+			return result, err
+		}
+		if current.timings != nil {
+			result.Timings = *current.timings
+		}
+		if current.text != "" {
+			if result.FirstVisibleText == nil {
+				elapsed := time.Since(started)
+				result.FirstVisibleText = &elapsed
+			}
+			result.TextChunks++
+			if err := emit(current.text); err != nil {
+				return result, fmt.Errorf("deliver output: %w", err)
+			}
+		}
+		if current.last {
+			result.Elapsed = time.Since(started)
+			return result, nil
+		}
+	}
+	if ctx.Err() != nil {
+		return result, ctx.Err()
+	}
+	if err := scanner.Err(); err != nil {
+		return result, fmt.Errorf("%w: %w", ErrIncompleteStream, err)
+	}
+	return result, ErrIncompleteStream
+}
+
+func decodeEvent(data []byte, decode func([]byte) (event, error)) (event, error) {
+	if string(data) == "[DONE]" {
+		return event{last: true}, nil
+	}
+	var failure struct {
+		Error *engineError `json:"error"`
+	}
+	if err := json.Unmarshal(data, &failure); err != nil {
+		return event{}, fmt.Errorf("decode stream event: %w", err)
+	}
+	if failure.Error != nil {
+		return event{}, &StatusError{Status: failure.Error.Code, Message: failure.Error.Message}
+	}
+	return decode(data)
+}
+
+func decodeChatEvent(data []byte) (event, error) {
+	var body struct {
+		Choices []struct {
+			Delta struct {
+				Content string `json:"content"`
+			} `json:"delta"`
+		} `json:"choices"`
+		Timings *Timings `json:"timings"`
+	}
+	if err := json.Unmarshal(data, &body); err != nil {
+		return event{}, fmt.Errorf("decode chat event: %w", err)
+	}
+	decoded := event{timings: body.Timings}
+	if len(body.Choices) > 0 {
+		decoded.text = body.Choices[0].Delta.Content
+	}
+	return decoded, nil
+}
+
+func decodeCompletionEvent(data []byte) (event, error) {
+	var body struct {
+		Content string   `json:"content"`
+		Stop    bool     `json:"stop"`
+		Timings *Timings `json:"timings"`
+	}
+	if err := json.Unmarshal(data, &body); err != nil {
+		return event{}, fmt.Errorf("decode completion event: %w", err)
+	}
+	return event{text: body.Content, timings: body.Timings, last: body.Stop}, nil
+}

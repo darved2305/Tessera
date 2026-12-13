@@ -13,14 +13,18 @@ import (
 	"github.com/darved2305/Tessera/internal/config"
 	"github.com/darved2305/Tessera/internal/engine"
 	"github.com/darved2305/Tessera/internal/hardware"
+	"github.com/darved2305/Tessera/internal/memory"
 )
 
 const (
-	stableRuntimePeriod = time.Minute
-	maxDetailBytes      = 256
+	maxDetailBytes = 256
 )
 
-func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.Model, board *statusBoard, work *executor, retry Backoff, logger *slog.Logger) error {
+func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.Model, board *statusBoard, work *executor, storage memory.Config, calibration Calibration, stablePeriod time.Duration, retry Backoff, logger *slog.Logger) error {
+	if err := memory.Prepare(storage.Directory); err != nil {
+		return err
+	}
+	cfg.SlotDirectory = storage.Directory
 	failures := 0
 	for {
 		started := time.Now()
@@ -36,14 +40,13 @@ func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.M
 		}
 		if err == nil {
 			logger.Info("engine ready", "pid", e.PID(), "load", e.LoadDuration().Round(time.Millisecond))
-			err = monitorEngine(ctx, e, cfg, model, board, work)
-			work.withdraw()
+			err = monitorEngine(ctx, e, cfg, model, board, work, storage, calibration, logger)
 			e.Stop()
 			if ctx.Err() != nil {
 				return nil
 			}
 		}
-		if time.Since(started) > stableRuntimePeriod {
+		if time.Since(started) > stablePeriod {
 			failures = 0
 		}
 		failures++
@@ -55,6 +58,7 @@ func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.M
 			status.BusySlots = nil
 			status.TotalSlots = 0
 			status.Models = nil
+			status.Speeds = nil
 		})
 		select {
 		case <-ctx.Done():
@@ -64,17 +68,40 @@ func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.M
 	}
 }
 
-func monitorEngine(ctx context.Context, e *engine.Engine, cfg config.Engine, model *tesserav1.Model, board *statusBoard, work *executor) error {
+func monitorEngine(ctx context.Context, e *engine.Engine, cfg config.Engine, model *tesserav1.Model, board *statusBoard, work *executor, storage memory.Config, calibration Calibration, logger *slog.Logger) error {
 	properties := e.Properties()
 	loaded := proto.CloneOf(model)
 	loaded.Quantization = properties.Quantization
 	loaded.ContextPerSlot = uint32(properties.ContextPerSlot)
-	work.use(e.Client(), loaded.Sha256, properties.Slots)
+	storage.Identity = fmt.Sprintf("%s %s %d", loaded.Sha256, properties.Build, properties.ContextPerSlot)
+	measured, err := calibration.run(ctx, e.Client(), storage.Identity+" on "+cfg.GPULayers+" layers", properties.Slots)
+	if err != nil {
+		return err
+	}
+	loaded.TokensPerByte = measured.TokensPerByte
+	promptPerSecond := 0.0
+	if len(measured.Speeds) > 0 {
+		promptPerSecond = measured.Speeds[0].PromptTokensPerSecond
+	}
+	remembered, err := memory.Open(e.Client(), properties.Slots, promptPerSecond, storage, logger)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		work.withdraw()
+		if e.Err() == nil {
+			saving, cancel := context.WithTimeout(context.WithoutCancel(ctx), storage.TransferTimeout)
+			defer cancel()
+			remembered.SaveAll(saving)
+		}
+	}()
+	work.use(remembered, loaded.Sha256, properties.Slots)
 	board.update(func(status *tesserav1.WorkerStatus) {
 		status.Health = tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY
 		status.HealthDetail = ""
 		status.TotalSlots = uint32(properties.Slots)
 		status.Models = []*tesserav1.Model{loaded}
+		status.Speeds = measured.Speeds
 	})
 	ticker := time.NewTicker(config.Milliseconds(cfg.ProbeIntervalMS))
 	defer ticker.Stop()
@@ -95,6 +122,7 @@ func monitorEngine(ctx context.Context, e *engine.Engine, cfg config.Engine, mod
 			continue
 		}
 		failed = 0
+		remembered.Expire(time.Now())
 		busy, busyErr := e.Client().BusySlots(ctx)
 		board.update(func(status *tesserav1.WorkerStatus) {
 			status.BusySlots = nil
@@ -107,13 +135,13 @@ func monitorEngine(ctx context.Context, e *engine.Engine, cfg config.Engine, mod
 }
 
 func refreshMemory(board *statusBoard) {
-	memory, err := hardware.ReadMemoryStatus()
+	available, err := hardware.ReadMemoryStatus()
 	board.update(func(status *tesserav1.WorkerStatus) {
 		status.AvailableMemoryBytes = nil
 		status.MemoryPressure = ""
 		if err == nil {
-			status.AvailableMemoryBytes = memory.AvailableBytes
-			status.MemoryPressure = memory.Pressure
+			status.AvailableMemoryBytes = available.AvailableBytes
+			status.MemoryPressure = available.Pressure
 		}
 	})
 }

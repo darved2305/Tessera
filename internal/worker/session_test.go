@@ -17,6 +17,7 @@ import (
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 	"github.com/darved2305/Tessera/internal/coordinator"
+	"github.com/darved2305/Tessera/internal/scheduler"
 )
 
 const (
@@ -40,8 +41,13 @@ type cluster struct {
 
 func startCluster(t *testing.T, wire *network) *cluster {
 	t.Helper()
+	return startClusterWith(t, wire, scheduler.FastestFinish)
+}
+
+func startClusterWith(t *testing.T, wire *network, policy scheduler.Policy) *cluster {
+	t.Helper()
 	c, err := coordinator.New(coordinator.Config{
-		HeartbeatInterval: 2 * time.Second, LeaseTimeout: lease, Retention: time.Hour, RegistrationTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second, MaxWorkers: 10, MaxQueue: 100, MaxAttempts: 2, QueueTimeout: 30 * time.Second, OfferTimeout: 5 * time.Second,
+		HeartbeatInterval: 2 * time.Second, LeaseTimeout: lease, Retention: time.Hour, RegistrationTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second, MaxWorkers: 10, MaxQueue: 100, MaxAttempts: 2, LearningWindow: 20, Policy: policy, QueueTimeout: 30 * time.Second, OfferTimeout: 5 * time.Second,
 	}, discard())
 	if err != nil {
 		t.Fatal(err)

@@ -17,10 +17,7 @@ import (
 )
 
 const (
-	headerTimeout  = 10 * time.Second
-	idleTimeout    = 2 * time.Minute
 	maxHeaderBytes = 16 << 10
-	maxMessages    = 1024
 	deadlineHeader = "Tessera-Deadline-Ms"
 	retryAfter     = "2"
 )
@@ -29,6 +26,9 @@ type Config struct {
 	RequestTimeout  time.Duration
 	WriteTimeout    time.Duration
 	MaxOutputTokens int
+	MaxMessages     int
+	HeaderTimeout   time.Duration
+	IdleTimeout     time.Duration
 }
 
 type generator interface {
@@ -62,8 +62,8 @@ func (a *API) Serve(ctx context.Context, listener net.Listener, shutdownTimeout 
 	defer cancelRequests()
 	server := &http.Server{
 		Handler:           a.Handler(),
-		ReadHeaderTimeout: headerTimeout,
-		IdleTimeout:       idleTimeout,
+		ReadHeaderTimeout: a.config.HeaderTimeout,
+		IdleTimeout:       a.config.IdleTimeout,
 		MaxHeaderBytes:    maxHeaderBytes,
 		BaseContext:       func(net.Listener) context.Context { return requests },
 		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelDebug),
@@ -180,8 +180,8 @@ func (a *API) decode(w http.ResponseWriter, r *http.Request) (chatRequest, coord
 		return body, coordinator.Request{}, invalid("request body has data after the JSON object")
 	}
 	request := coordinator.Request{Model: body.Model, Stream: body.Stream, Temperature: 1, MaxTokens: uint32(a.config.MaxOutputTokens)}
-	if body.Model == "" || len(body.Messages) == 0 || len(body.Messages) > maxMessages {
-		return body, request, invalid("a model and 1 to %d messages are required", maxMessages)
+	if body.Model == "" || len(body.Messages) == 0 || len(body.Messages) > a.config.MaxMessages {
+		return body, request, invalid("a model and 1 to %d messages are required", a.config.MaxMessages)
 	}
 	for i, message := range body.Messages {
 		if message.Role != "system" && message.Role != "user" && message.Role != "assistant" {

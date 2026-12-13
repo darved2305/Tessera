@@ -13,6 +13,7 @@ import (
 	"github.com/darved2305/Tessera/internal/api"
 	"github.com/darved2305/Tessera/internal/config"
 	"github.com/darved2305/Tessera/internal/coordinator"
+	"github.com/darved2305/Tessera/internal/scheduler"
 )
 
 func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error {
@@ -25,6 +26,7 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 	flags.StringVar(&cfg.Serve.StateDirectory, "state-dir", cfg.Serve.StateDirectory, "`directory` for the coordinator key and tokens")
 	flags.IntVar(&cfg.Serve.HeartbeatIntervalMS, "heartbeat-interval-ms", cfg.Serve.HeartbeatIntervalMS, "time between worker heartbeats")
 	flags.IntVar(&cfg.Serve.LeaseTimeoutMS, "lease-timeout-ms", cfg.Serve.LeaseTimeoutMS, "silence after which a worker session expires")
+	flags.StringVar(&cfg.Serve.Policy, "policy", cfg.Serve.Policy, "fastest_finish or least_busy")
 	flags.IntVar(&cfg.Serve.MaxWorkers, "max-workers", cfg.Serve.MaxWorkers, "most workers remembered at once")
 	if err := parseFlags(flags, &cfg, args); err != nil {
 		return err
@@ -45,6 +47,8 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 		MaxWorkers:          cfg.Serve.MaxWorkers,
 		MaxQueue:            cfg.Serve.MaxQueue,
 		MaxAttempts:         cfg.Serve.MaxAttempts,
+		Policy:              scheduler.Policy(cfg.Serve.Policy),
+		LearningWindow:      cfg.Serve.LearningWindow,
 		QueueTimeout:        config.Milliseconds(cfg.Serve.QueueTimeoutMS),
 		OfferTimeout:        config.Milliseconds(cfg.Serve.OfferTimeoutMS),
 	}, logger)
@@ -77,6 +81,9 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 		RequestTimeout:  config.Milliseconds(cfg.Serve.API.RequestTimeoutMS),
 		WriteTimeout:    config.Milliseconds(cfg.Serve.API.WriteTimeoutMS),
 		MaxOutputTokens: cfg.Serve.API.MaxOutputTokens,
+		MaxMessages:     cfg.Serve.API.MaxMessages,
+		HeaderTimeout:   config.Milliseconds(cfg.Serve.API.HeaderTimeoutMS),
+		IdleTimeout:     config.Milliseconds(cfg.Serve.API.IdleTimeoutMS),
 	}, c, credentials.AuthorizeAPI, logger)
 	workersCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopWorkers()

@@ -93,7 +93,7 @@ func runFakeServer(args []string) {
 	})
 	mux.HandleFunc("GET /props", func(w http.ResponseWriter, _ *http.Request) {
 		slots, _ := strconv.Atoi(argument(args, "--parallel"))
-		total, _ := strconv.Atoi(argument(args, "--ctx-size"))
+		context, _ := strconv.Atoi(argument(args, "--kv-unified-per-slot"))
 		reported := model
 		if behavior == "impostor" {
 			reported = "another.gguf"
@@ -102,7 +102,7 @@ func runFakeServer(args []string) {
 			"build_info":                  "fake",
 			"model_path":                  reported,
 			"total_slots":                 slots,
-			"default_generation_settings": map[string]any{"n_ctx": total / slots},
+			"default_generation_settings": map[string]any{"n_ctx": context},
 		})
 	})
 	mux.HandleFunc("GET /slots", func(w http.ResponseWriter, _ *http.Request) {

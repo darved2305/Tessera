@@ -109,3 +109,12 @@ func TestFinishedStreamsReuseOneConnection(t *testing.T) {
 		t.Fatalf("20 sequential requests opened %d connections", opened)
 	}
 }
+
+func TestReasoningIsReportedSeparately(t *testing.T) {
+	client := respondWith(t, http.StatusOK, "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hmm\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"yes\"}}]}\n\ndata: [DONE]\n\n")
+	var thought, answer string
+	_, err := client.Chat(t.Context(), ChatRequest{Reasoning: func(text string) error { thought += text; return nil }}, func(text string) error { answer += text; return nil })
+	if err != nil || thought != "hmm" || answer != "yes" {
+		t.Fatalf("got thought %q and answer %q, %v", thought, answer, err)
+	}
+}

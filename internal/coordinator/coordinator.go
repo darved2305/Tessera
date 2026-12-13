@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
+	"github.com/darved2305/Tessera/internal/scheduler"
 )
 
 const (
@@ -45,6 +46,8 @@ type Config struct {
 	MaxAttempts         int
 	QueueTimeout        time.Duration
 	OfferTimeout        time.Duration
+	Policy              scheduler.Policy
+	LearningWindow      int
 }
 
 type Coordinator struct {
@@ -74,14 +77,17 @@ func New(config Config, logger *slog.Logger) (*Coordinator, error) {
 	if config.RegistrationTimeout <= 0 || config.ShutdownTimeout <= 0 {
 		return nil, errors.New("registration and shutdown timeouts must be positive")
 	}
-	if config.MaxQueue < 1 || config.MaxAttempts < 1 || config.QueueTimeout <= 0 || config.OfferTimeout <= 0 {
-		return nil, errors.New("queue, attempt and offer limits must be positive")
+	if config.LearningWindow < 1 || config.MaxQueue < 1 || config.MaxAttempts < 1 || config.QueueTimeout <= 0 || config.OfferTimeout <= 0 {
+		return nil, errors.New("queue, attempt, offer and learning limits must be positive")
+	}
+	if config.Policy != scheduler.FastestFinish && config.Policy != scheduler.LeastBusy {
+		return nil, fmt.Errorf("policy must be %s or %s", scheduler.FastestFinish, scheduler.LeastBusy)
 	}
 	closing, cancel := context.WithCancelCause(context.Background())
 	return &Coordinator{
 		config:  config,
 		logger:  logger,
-		members: newMembership(config.LeaseTimeout, config.Retention, config.MaxWorkers),
+		members: newMembership(config.LeaseTimeout, config.Retention, config.MaxWorkers, config.LearningWindow),
 		closing: closing,
 		close:   cancel,
 	}, nil
@@ -219,6 +225,9 @@ func (c *Coordinator) apply(worker workerID, session sessionID, request *tessera
 	if heartbeat := request.GetHeartbeat(); heartbeat != nil {
 		if err := validateStatus(heartbeat.Status); err != nil {
 			return err
+		}
+		if len(heartbeat.RememberedConversations) > tesserav1.MaxRemembered {
+			return status.Errorf(codes.InvalidArgument, "a worker can report at most %d conversations", tesserav1.MaxRemembered)
 		}
 	}
 	c.mu.Lock()

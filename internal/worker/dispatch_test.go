@@ -70,8 +70,8 @@ type reply struct {
 
 func ask(ctx context.Context, c *cluster, tokens uint32, stream bool) reply {
 	var r reply
-	r.answer, r.err = c.coordinator.Generate(ctx, coordinator.Request{Model: "model", MaxTokens: tokens, Stream: stream}, func(_ string, _ int, text string) error {
-		r.visible += text
+	r.answer, r.err = c.coordinator.Generate(ctx, coordinator.Request{Model: "model", MaxTokens: tokens, Stream: stream}, func(_ string, _ int, output *tesserav1.Output) error {
+		r.visible += output.Text
 		return nil
 	})
 	return r
@@ -236,7 +236,7 @@ func TestStalledReaderAffectsOnlyItself(t *testing.T) {
 		resume := make(chan struct{})
 		stalled := make(chan error, 1)
 		go func() {
-			_, err := c.coordinator.Generate(t.Context(), coordinator.Request{Model: "model", MaxTokens: 50_000, Stream: true}, func(string, int, string) error {
+			_, err := c.coordinator.Generate(t.Context(), coordinator.Request{Model: "model", MaxTokens: 50_000, Stream: true}, func(string, int, *tesserav1.Output) error {
 				<-resume
 				return nil
 			})
@@ -377,5 +377,28 @@ func TestWorkerRefusesAModelItNoLongerRuns(t *testing.T) {
 		}
 		a.leave(t)
 		b.leave(t)
+	})
+}
+
+func TestRequestWaitsForARestartingWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var wire network
+		c := startCluster(t, &wire)
+		defer c.stop()
+		first := startWorker(t, &wire, "a", "1", running(&scriptedRunner{}, 1))
+		c.expect(t, "a", connected)
+		first.leave(t)
+		result := make(chan reply, 1)
+		go func() { result <- ask(t.Context(), c, 3, true) }()
+		time.Sleep(10 * time.Second)
+		second := startWorker(t, &wire, "a", "2", running(&scriptedRunner{}, 1))
+		if r := <-result; r.err != nil || r.visible != expected(3) {
+			t.Fatalf("got %+v", r)
+		}
+		second.leave(t)
+		time.Sleep(2 * time.Hour)
+		if r := ask(t.Context(), c, 1, true); !errors.Is(r.err, coordinator.ErrNoWorker) {
+			t.Fatalf("a model unseen for hours returned %v", r.err)
+		}
 	})
 }

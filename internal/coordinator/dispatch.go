@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -47,13 +48,14 @@ type Request struct {
 }
 
 type Answer struct {
-	Text     string
-	Worker   string
-	Attempts int
-	Finished *tesserav1.Finished
+	Text      string
+	Reasoning string
+	Worker    string
+	Attempts  int
+	Finished  *tesserav1.Finished
 }
 
-type Emit func(worker string, attempts int, text string) error
+type Emit func(worker string, attempts int, output *tesserav1.Output) error
 
 type attemptID string
 
@@ -68,11 +70,18 @@ type attempt struct {
 	start   *tesserav1.Start
 	started time.Time
 	events  chan *tesserav1.RunRequest
+
+	shape         shape
+	work          scheduler.Work
+	expectedReuse int
+	concurrency   int
+	generated     atomic.Int32
 }
 
 type waiter struct {
-	digest   string
+	shape    shape
 	failures map[sessionID]time.Time
+	patience time.Time
 	assigned chan *attempt
 }
 
@@ -82,16 +91,17 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 		return Answer{}, err
 	}
 	logger := c.logger.With("request", rand.Text()[:12])
+	wanted := shapeOf(digest, request)
 	failures := make(map[sessionID]time.Time)
 	var previous error
 	for number := 1; ; {
-		current, err := c.reserve(ctx, digest, failures)
+		current, err := c.reserve(ctx, wanted, failures)
 		if err != nil {
 			return Answer{Attempts: number - 1}, errors.Join(err, previous)
 		}
 		started := time.Now()
-		answer, err := c.relay(ctx, current, request, func(text string) error {
-			return emit(string(current.worker), number, text)
+		answer, err := c.relay(ctx, current, request, func(output *tesserav1.Output) error {
+			return emit(string(current.worker), number, output)
 		})
 		answer.Worker, answer.Attempts = string(current.worker), number
 		details := []any{"worker", current.worker, "attempt", number, "duration", time.Since(started).Round(time.Millisecond)}
@@ -139,13 +149,18 @@ func (c *Coordinator) resolveModel(name string) (string, error) {
 		digest = model.Sha256
 	}
 	if digest == "" {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if recent, found := c.members.recentModel(time.Now(), name); found {
+			return recent, nil
+		}
 		return "", ErrNoWorker
 	}
 	return digest, nil
 }
 
-func (c *Coordinator) reserve(ctx context.Context, digest string, failures map[sessionID]time.Time) (*attempt, error) {
-	w := &waiter{digest: digest, failures: failures, assigned: make(chan *attempt, 1)}
+func (c *Coordinator) reserve(ctx context.Context, wanted shape, failures map[sessionID]time.Time) (*attempt, error) {
+	w := &waiter{shape: wanted, failures: failures, assigned: make(chan *attempt, 1)}
 	c.mu.Lock()
 	if len(c.waiting) >= c.config.MaxQueue {
 		c.mu.Unlock()
@@ -182,8 +197,13 @@ func (c *Coordinator) reserve(ctx context.Context, digest string, failures map[s
 }
 
 func (c *Coordinator) assign() {
+	if len(c.waiting) == 0 {
+		return
+	}
+	now := time.Now()
+	candidates := c.members.candidates(now)
 	c.waiting = slices.DeleteFunc(c.waiting, func(w *waiter) bool {
-		current := c.members.offer(time.Now(), w.digest, w.failures)
+		current := c.members.offer(now, c.config.Policy, candidates, w)
 		if current == nil {
 			return false
 		}
@@ -192,7 +212,7 @@ func (c *Coordinator) assign() {
 	})
 }
 
-func (c *Coordinator) relay(ctx context.Context, current *attempt, request Request, emit func(string) error) (Answer, error) {
+func (c *Coordinator) relay(ctx context.Context, current *attempt, request Request, emit func(*tesserav1.Output) error) (Answer, error) {
 	defer c.finishAttempt(current, errCallerDone)
 	start := &tesserav1.Start{Messages: request.Messages, MaxTokens: request.MaxTokens, Temperature: request.Temperature}
 	if deadline, ok := ctx.Deadline(); ok {
@@ -204,7 +224,7 @@ func (c *Coordinator) relay(ctx context.Context, current *attempt, request Reque
 
 	offer := time.AfterFunc(c.config.OfferTimeout, func() { c.expireOffer(current) })
 	defer offer.Stop()
-	var text strings.Builder
+	var text, reasoning strings.Builder
 	visible := false
 	for {
 		message, err := nextEvent(ctx, current)
@@ -218,14 +238,15 @@ func (c *Coordinator) relay(ctx context.Context, current *attempt, request Reque
 			if err := outcomeError(finished); err != nil {
 				return Answer{}, attemptError(visible, err)
 			}
-			return Answer{Text: text.String(), Finished: finished}, nil
+			return Answer{Text: text.String(), Reasoning: reasoning.String(), Finished: finished}, nil
 		}
-		output := message.GetOutput().GetText()
+		output := message.GetOutput()
 		if !request.Stream {
-			if text.Len()+len(output) > tesserav1.MaxPromptBytes {
+			if text.Len()+reasoning.Len()+len(output.GetText())+len(output.GetReasoning()) > tesserav1.MaxPromptBytes {
 				return Answer{}, errOutputTooLong
 			}
-			text.WriteString(output)
+			text.WriteString(output.GetText())
+			reasoning.WriteString(output.GetReasoning())
 			continue
 		}
 		visible = true
@@ -371,6 +392,9 @@ func (c *Coordinator) collect(stream grpc.BidiStreamingServer[tesserav1.RunReque
 			if message.GetOutput() == nil && message.GetFinished() == nil {
 				return errors.New("unexpected message on a claimed attempt")
 			}
+			if message.GetOutput() != nil {
+				current.generated.Add(1)
+			}
 			select {
 			case current.events <- message:
 			case <-current.ctx.Done():
@@ -378,6 +402,7 @@ func (c *Coordinator) collect(stream grpc.BidiStreamingServer[tesserav1.RunReque
 			}
 			if message.GetFinished() != nil {
 				c.mu.Lock()
+				c.members.learn(current, message.GetFinished())
 				c.members.releaseAttempt(current)
 				c.assign()
 				c.mu.Unlock()
@@ -397,38 +422,79 @@ func (m *membership) models() []*tesserav1.Model {
 	return models
 }
 
-func (m *membership) offer(now time.Time, digest string, failures map[sessionID]time.Time) *attempt {
-	var eligible []*member
-	var candidates []scheduler.Candidate
+type candidates struct {
+	workers []*scheduler.Worker
+	members map[*scheduler.Worker]*member
+}
+
+func (m *membership) candidates(now time.Time) candidates {
+	found := candidates{members: make(map[*scheduler.Worker]*member)}
 	for _, current := range m.members {
 		m.expireIfOverdue(now, current)
-		if !current.available() || current.failedSinceHeartbeat(failures) || !current.serves(digest) {
+		if !current.ready() {
 			continue
 		}
-		eligible = append(eligible, current)
-		candidates = append(candidates, scheduler.Candidate{
-			WorkerID:     string(current.worker),
+		worker := &scheduler.Worker{
+			ID:           string(current.worker),
 			Slots:        int(current.status.GetTotalSlots()),
-			Reserved:     len(current.attempts),
+			Remaining:    current.remaining(now),
 			LastAssigned: current.lastAssigned,
-		})
+			Profile:      current.profile,
+		}
+		found.workers = append(found.workers, worker)
+		found.members[worker] = current
 	}
-	index, found := scheduler.LeastLoaded(candidates)
+	scheduler.Prepare(found.workers)
+	return found
+}
+
+func (m *membership) offer(now time.Time, policy scheduler.Policy, available candidates, w *waiter) *attempt {
+	work := func(worker *scheduler.Worker) (scheduler.Work, bool) {
+		current := available.members[worker]
+		if !current.active() || !current.serves(w.shape.digest) || current.failedSinceHeartbeat(w.failures) {
+			return scheduler.Work{}, false
+		}
+		return m.estimate(current, w.shape), true
+	}
+	choice, found := scheduler.Choose(policy, available.workers, work)
 	if !found {
 		return nil
 	}
-	chosen := eligible[index]
+	if choice.Wait > 0 {
+		idle, found := scheduler.Choose(policy, available.workers, func(worker *scheduler.Worker) (scheduler.Work, bool) {
+			if worker.Busy() {
+				return scheduler.Work{}, false
+			}
+			return work(worker)
+		})
+		if found && w.patience.IsZero() {
+			w.patience = now.Add(choice.Wait + idle.Finish)
+		}
+		if !found || now.Before(w.patience) {
+			choice.Commit()
+			return nil
+		}
+		choice = idle
+	}
+	chosen := available.members[choice.Worker]
+	estimate := m.estimate(chosen, w.shape)
+	choice.Commit()
+	choice.Worker.LastAssigned = now
 	chosen.lastAssigned = now
 	ctx, end := context.WithCancelCause(context.Background())
 	reserved := &attempt{
-		id:      attemptID(rand.Text()),
-		worker:  chosen.worker,
-		session: chosen.session,
-		ctx:     ctx,
-		end:     end,
-		start:   &tesserav1.Start{ModelSha256: digest},
-		started: now,
-		events:  make(chan *tesserav1.RunRequest, attemptEvents),
+		id:            attemptID(rand.Text()),
+		worker:        chosen.worker,
+		session:       chosen.session,
+		ctx:           ctx,
+		end:           end,
+		start:         &tesserav1.Start{ModelSha256: w.shape.digest},
+		started:       now,
+		events:        make(chan *tesserav1.RunRequest, attemptEvents),
+		shape:         w.shape,
+		work:          estimate,
+		expectedReuse: chosen.reusableBytes(w.shape),
+		concurrency:   len(chosen.attempts) + 1,
 	}
 	chosen.attempts[reserved.id] = reserved
 	return reserved

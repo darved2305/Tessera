@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	tesserav1 "github.com/darved2305/Tessera/api/v1"
 	"github.com/darved2305/Tessera/internal/coordinator"
 )
 
@@ -41,14 +42,21 @@ func (r *reply) identify(worker string, attempts int) {
 	r.w.Header().Set("Tessera-Attempts", strconv.Itoa(attempts))
 }
 
-func (r *reply) text(worker string, attempts int, text string) error {
+func (r *reply) text(worker string, attempts int, output *tesserav1.Output) error {
 	if !r.started {
 		r.identify(worker, attempts)
 		if err := r.begin(); err != nil {
 			return err
 		}
 	}
-	return r.event(r.chunk(map[string]any{"content": text}, nil))
+	delta := map[string]any{}
+	if output.GetText() != "" {
+		delta["content"] = output.GetText()
+	}
+	if output.GetReasoning() != "" {
+		delta["reasoning_content"] = output.GetReasoning()
+	}
+	return r.event(r.chunk(delta, nil))
 }
 
 func (r *reply) begin() error {
@@ -70,11 +78,15 @@ func (r *reply) finish(answer coordinator.Answer) {
 	r.control.SetWriteDeadline(time.Now().Add(r.writeTimeout))
 	if !r.stream {
 		r.identify(answer.Worker, answer.Attempts)
+		message := map[string]any{"role": "assistant", "content": answer.Text}
+		if answer.Reasoning != "" {
+			message["reasoning_content"] = answer.Reasoning
+		}
 		writeJSON(r.w, http.StatusOK, map[string]any{
 			"id": r.id, "object": "chat.completion", "created": r.created, "model": r.model, "usage": usage,
 			"choices": []any{map[string]any{
 				"index": 0, "finish_reason": finished.FinishReason,
-				"message": map[string]any{"role": "assistant", "content": answer.Text},
+				"message": message,
 			}},
 		})
 		return

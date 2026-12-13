@@ -16,18 +16,26 @@ import (
 	"github.com/darved2305/Tessera/internal/config"
 )
 
+var testHome string
+
 const runAsTessera = "TESSERA_TEST_RUN_MAIN"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(runAsTessera) != "" {
 		main()
 	}
-	os.Exit(m.Run())
+	var err error
+	if testHome, err = os.MkdirTemp("", "tessera-test-home"); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	os.RemoveAll(testHome)
+	os.Exit(code)
 }
 
 func tesseraCommand(args ...string) *exec.Cmd {
 	command := exec.Command(os.Args[0], args...)
-	command.Env = append(os.Environ(), runAsTessera+"=1", "GORACE=atexit_sleep_ms=0 halt_on_error=1")
+	command.Env = append(os.Environ(), runAsTessera+"=1", "GORACE=atexit_sleep_ms=0 halt_on_error=1", "HOME="+testHome)
 	return command
 }
 

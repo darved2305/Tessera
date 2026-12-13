@@ -26,6 +26,7 @@ type Config struct {
 	Serve     Serve  `json:"serve"`
 	Join      Join   `json:"join"`
 	Status    Status `json:"status"`
+	Memory    Memory `json:"memory"`
 }
 
 type Serve struct {
@@ -39,6 +40,8 @@ type Serve struct {
 	MaxWorkers            int    `json:"max_workers"`
 	MaxQueue              int    `json:"max_queue"`
 	MaxAttempts           int    `json:"max_attempts"`
+	Policy                string `json:"policy"`
+	LearningWindow        int    `json:"learning_window"`
 	QueueTimeoutMS        int    `json:"queue_timeout_ms"`
 	OfferTimeoutMS        int    `json:"offer_timeout_ms"`
 	API                   API    `json:"api"`
@@ -51,6 +54,9 @@ type API struct {
 	RequestTimeoutMS int    `json:"request_timeout_ms"`
 	WriteTimeoutMS   int    `json:"write_timeout_ms"`
 	MaxOutputTokens  int    `json:"max_output_tokens"`
+	MaxMessages      int    `json:"max_messages"`
+	HeaderTimeoutMS  int    `json:"header_timeout_ms"`
+	IdleTimeoutMS    int    `json:"idle_timeout_ms"`
 }
 
 type Join struct {
@@ -63,8 +69,23 @@ type Join struct {
 	RetryBaseMS           int    `json:"retry_base_ms"`
 	RetryMaxMS            int    `json:"retry_max_ms"`
 	DrainTimeoutMS        int    `json:"drain_timeout_ms"`
+	StableEngineMS        int    `json:"stable_engine_ms"`
+	CalibrationWords      int    `json:"calibration_prompt_words"`
+	CalibrationTokens     int    `json:"calibration_output_tokens"`
+	CalibrationTimeoutMS  int    `json:"calibration_timeout_ms"`
+	CalibrationTargetMS   int    `json:"calibration_target_ms"`
 	SimulatedPromptRate   int    `json:"simulated_prompt_tokens_per_second"`
 	SimulatedOutputRate   int    `json:"simulated_output_tokens_per_second"`
+}
+
+type Memory struct {
+	Enabled           bool `json:"enabled"`
+	LimitMB           int  `json:"limit_mb"`
+	HourlyWriteMB     int  `json:"hourly_write_mb"`
+	MinFreeMB         int  `json:"min_free_mb"`
+	MaxAgeMinutes     int  `json:"max_age_minutes"`
+	MinSavingMS       int  `json:"min_saving_ms"`
+	TransferTimeoutMS int  `json:"transfer_timeout_ms"`
 }
 
 type Status struct {
@@ -85,6 +106,7 @@ type Engine struct {
 	DiscoverTimeoutMS int    `json:"discover_timeout_ms"`
 	ProbeIntervalMS   int    `json:"probe_interval_ms"`
 	ProbeTimeoutMS    int    `json:"probe_timeout_ms"`
+	SlotDirectory     string `json:"-"`
 	MaxFailedProbes   int    `json:"max_failed_probes"`
 }
 
@@ -113,7 +135,9 @@ func Default() Config {
 			ShutdownTimeoutMS:     5_000,
 			MaxWorkers:            256,
 			MaxQueue:              100,
-			MaxAttempts:           2,
+			MaxAttempts:           3,
+			Policy:                "fastest_finish",
+			LearningWindow:        20,
 			QueueTimeoutMS:        30_000,
 			OfferTimeoutMS:        5_000,
 			API: API{
@@ -121,6 +145,9 @@ func Default() Config {
 				RequestTimeoutMS: 300_000,
 				WriteTimeoutMS:   30_000,
 				MaxOutputTokens:  4_096,
+				MaxMessages:      1_024,
+				HeaderTimeoutMS:  10_000,
+				IdleTimeoutMS:    120_000,
 			},
 		},
 		Join: Join{
@@ -130,8 +157,22 @@ func Default() Config {
 			RetryBaseMS:           250,
 			RetryMaxMS:            10_000,
 			DrainTimeoutMS:        30_000,
+			StableEngineMS:        60_000,
+			CalibrationWords:      200,
+			CalibrationTokens:     24,
+			CalibrationTimeoutMS:  10_000,
+			CalibrationTargetMS:   1_000,
 			SimulatedPromptRate:   1_000,
 			SimulatedOutputRate:   50,
+		},
+		Memory: Memory{
+			Enabled:           true,
+			LimitMB:           4_096,
+			HourlyWriteMB:     8_192,
+			MinFreeMB:         20_480,
+			MaxAgeMinutes:     1_440,
+			MinSavingMS:       250,
+			TransferTimeoutMS: 10_000,
 		},
 		Status: Status{Coordinator: DefaultAddress, TimeoutMS: 5_000},
 	}
@@ -208,10 +249,15 @@ func (e Engine) Validate() error {
 
 func (j Join) Validate() error {
 	if err := positive(map[string]int{
-		"join registration_timeout_ms": j.RegistrationTimeoutMS,
-		"join duplicate_timeout_ms":    j.DuplicateTimeoutMS,
-		"join retry_base_ms":           j.RetryBaseMS,
-		"join drain_timeout_ms":        j.DrainTimeoutMS,
+		"join registration_timeout_ms":   j.RegistrationTimeoutMS,
+		"join duplicate_timeout_ms":      j.DuplicateTimeoutMS,
+		"join retry_base_ms":             j.RetryBaseMS,
+		"join drain_timeout_ms":          j.DrainTimeoutMS,
+		"join stable_engine_ms":          j.StableEngineMS,
+		"join calibration_prompt_words":  j.CalibrationWords,
+		"join calibration_output_tokens": j.CalibrationTokens,
+		"join calibration_timeout_ms":    j.CalibrationTimeoutMS,
+		"join calibration_target_ms":     j.CalibrationTargetMS,
 	}); err != nil {
 		return err
 	}
@@ -230,6 +276,9 @@ func (s Serve) Validate() error {
 		"serve api request_timeout_ms":  s.API.RequestTimeoutMS,
 		"serve api write_timeout_ms":    s.API.WriteTimeoutMS,
 		"serve api max_output_tokens":   s.API.MaxOutputTokens,
+		"serve api max_messages":        s.API.MaxMessages,
+		"serve api header_timeout_ms":   s.API.HeaderTimeoutMS,
+		"serve api idle_timeout_ms":     s.API.IdleTimeoutMS,
 	})
 }
 

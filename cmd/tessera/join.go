@@ -3,10 +3,15 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"path/filepath"
+	"time"
 
+	tesserav1 "github.com/darved2305/Tessera/api/v1"
 	"github.com/darved2305/Tessera/internal/access"
 	"github.com/darved2305/Tessera/internal/config"
+	"github.com/darved2305/Tessera/internal/memory"
 	"github.com/darved2305/Tessera/internal/worker"
 )
 
@@ -18,6 +23,8 @@ func joinCluster(ctx context.Context, args []string, _, stderr io.Writer) error 
 	flags.StringVar(&cfg.Join.TokenFile, "token-file", cfg.Join.TokenFile, "worker token `file` from the coordinator")
 	flags.StringVar(&cfg.Join.WorkerID, "id", cfg.Join.WorkerID, "worker `identity`, generated and saved when empty")
 	flags.StringVar(&cfg.Join.StateDirectory, "state-dir", cfg.Join.StateDirectory, "`directory` for the saved identity")
+	flags.BoolVar(&cfg.Memory.Enabled, "save-conversations", cfg.Memory.Enabled, "keep recent conversations on disk so they resume quickly")
+	flags.IntVar(&cfg.Memory.LimitMB, "save-limit-mb", cfg.Memory.LimitMB, "most disk space used by saved conversations")
 	simulated := flags.Bool("simulate", false, "join without an inference engine, for testing")
 	flags.IntVar(&cfg.Join.SimulatedPromptRate, "simulated-prompt-rate", cfg.Join.SimulatedPromptRate, "prompt `tokens` per second with --simulate")
 	flags.IntVar(&cfg.Join.SimulatedOutputRate, "simulated-output-rate", cfg.Join.SimulatedOutputRate, "output `tokens` per second with --simulate")
@@ -35,19 +42,41 @@ func joinCluster(ctx context.Context, args []string, _, stderr io.Writer) error 
 	if err != nil {
 		return err
 	}
+	directory, err := stateDirectory(cfg.Join.StateDirectory)
+	if err != nil {
+		return err
+	}
 	if cfg.Join.WorkerID == "" {
-		directory, err := stateDirectory(cfg.Join.StateDirectory)
-		if err != nil {
-			return err
-		}
 		if cfg.Join.WorkerID, err = worker.LoadOrCreateID(directory); err != nil {
 			return err
 		}
+	}
+	if !tesserav1.ValidIdentifier(cfg.Join.WorkerID) {
+		return fmt.Errorf("worker identity %q must be 1 to 64 letters, digits, dots, dashes or underscores", cfg.Join.WorkerID)
+	}
+	storage := memory.Config{
+		LimitBytes:      int64(cfg.Memory.LimitMB) << 20,
+		MinFreeBytes:    int64(cfg.Memory.MinFreeMB) << 20,
+		HourlyBytes:     int64(cfg.Memory.HourlyWriteMB) << 20,
+		MaxAge:          time.Duration(cfg.Memory.MaxAgeMinutes) * time.Minute,
+		MinSaving:       config.Milliseconds(cfg.Memory.MinSavingMS),
+		TransferTimeout: config.Milliseconds(cfg.Memory.TransferTimeoutMS),
+	}
+	if cfg.Memory.Enabled {
+		storage.Directory = filepath.Join(directory, "conversations", cfg.Join.WorkerID)
 	}
 	err = worker.Run(ctx, worker.Config{
 		Coordinator: cfg.Join.Coordinator,
 		ID:          cfg.Join.WorkerID,
 		Simulated:   *simulated,
+		Memory:      storage,
+		Calibration: worker.Calibration{
+			Directory:       filepath.Join(directory, "workers", cfg.Join.WorkerID),
+			MaxPromptWords:  cfg.Join.CalibrationWords,
+			MaxOutputTokens: cfg.Join.CalibrationTokens,
+			Target:          config.Milliseconds(cfg.Join.CalibrationTargetMS),
+			Timeout:         config.Milliseconds(cfg.Join.CalibrationTimeoutMS),
+		},
 		Simulation: worker.Simulation{
 			PromptTokensPerSecond:     float64(cfg.Join.SimulatedPromptRate),
 			GenerationTokensPerSecond: float64(cfg.Join.SimulatedOutputRate),
@@ -56,6 +85,7 @@ func joinCluster(ctx context.Context, args []string, _, stderr io.Writer) error 
 		Timing: worker.Timing{
 			RegistrationTimeout: config.Milliseconds(cfg.Join.RegistrationTimeoutMS),
 			DuplicateTimeout:    config.Milliseconds(cfg.Join.DuplicateTimeoutMS),
+			StableEngine:        config.Milliseconds(cfg.Join.StableEngineMS),
 			DrainTimeout:        config.Milliseconds(cfg.Join.DrainTimeoutMS),
 			Retry: worker.Backoff{
 				Base: config.Milliseconds(cfg.Join.RetryBaseMS),

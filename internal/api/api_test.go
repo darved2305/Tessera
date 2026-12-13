@@ -35,7 +35,7 @@ func hello(_ context.Context, request coordinator.Request, emit coordinator.Emit
 		return answer, nil
 	}
 	for _, text := range []string{"héllo", " 世界"} {
-		if err := emit("mac", 2, text); err != nil {
+		if err := emit("mac", 2, &tesserav1.Output{Text: text}); err != nil {
 			return answer, err
 		}
 	}
@@ -44,7 +44,7 @@ func hello(_ context.Context, request coordinator.Request, emit coordinator.Emit
 
 func start(t *testing.T, generate fakeGenerator) *httptest.Server {
 	t.Helper()
-	a := New(Config{RequestTimeout: time.Minute, WriteTimeout: 500 * time.Millisecond, MaxOutputTokens: 100}, generate,
+	a := New(Config{RequestTimeout: time.Minute, WriteTimeout: 500 * time.Millisecond, MaxOutputTokens: 100, MaxMessages: 1000}, generate,
 		func(header string) bool { return header == "Bearer key" }, slog.New(slog.DiscardHandler))
 	server := httptest.NewServer(a.Handler())
 	t.Cleanup(server.Close)
@@ -137,7 +137,7 @@ func TestStreamedAnswer(t *testing.T) {
 
 func TestInterruptedStreamIsNotMarkedDone(t *testing.T) {
 	server := start(t, func(_ context.Context, _ coordinator.Request, emit coordinator.Emit) (coordinator.Answer, error) {
-		emit("mac", 1, "partial")
+		emit("mac", 1, &tesserav1.Output{Text: "partial"})
 		return coordinator.Answer{}, fmt.Errorf("%w: private detail", coordinator.ErrInterrupted)
 	})
 	_, content := post(t, server, question+`,"stream":true}`)
@@ -247,7 +247,7 @@ func TestClientThatStopsReadingIsCancelled(t *testing.T) {
 	finished := make(chan error, 1)
 	server := start(t, func(_ context.Context, _ coordinator.Request, emit coordinator.Emit) (coordinator.Answer, error) {
 		for {
-			if err := emit("mac", 1, strings.Repeat("x", 64<<10)); err != nil {
+			if err := emit("mac", 1, &tesserav1.Output{Text: strings.Repeat("x", 64<<10)}); err != nil {
 				finished <- err
 				return coordinator.Answer{}, err
 			}
@@ -264,5 +264,23 @@ func TestClientThatStopsReadingIsCancelled(t *testing.T) {
 	case <-finished:
 	case <-time.After(10 * time.Second):
 		t.Fatal("a client that never reads held its request open")
+	}
+}
+
+func TestReasoningIsSeparateFromTheAnswer(t *testing.T) {
+	server := start(t, func(_ context.Context, request coordinator.Request, emit coordinator.Emit) (coordinator.Answer, error) {
+		answer := coordinator.Answer{Text: "42", Reasoning: "let me think", Finished: &tesserav1.Finished{FinishReason: "stop"}}
+		if request.Stream {
+			emit("mac", 1, &tesserav1.Output{Reasoning: answer.Reasoning})
+			emit("mac", 1, &tesserav1.Output{Text: answer.Text})
+		}
+		return answer, nil
+	})
+	_, streamed := post(t, server, question+`,"stream":true}`)
+	if text, _, done := readEvents(t, streamed); text != "42" || !done || !strings.Contains(streamed, `"reasoning_content":"let me think"`) {
+		t.Fatalf("unexpected stream: %s", streamed)
+	}
+	if _, whole := post(t, server, question+`}`); !strings.Contains(whole, `"content":"42"`) || !strings.Contains(whole, `"reasoning_content":"let me think"`) {
+		t.Fatalf("unexpected answer: %s", whole)
 	}
 }

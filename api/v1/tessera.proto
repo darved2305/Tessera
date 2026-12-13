@@ -71,6 +71,7 @@ message ChatMessage {
 
 message Output {
   string text = 1;
+  string reasoning = 2;
 }
 
 enum Outcome {
@@ -88,6 +89,8 @@ message Finished {
   uint32 prompt_tokens = 4;
   uint32 cached_prompt_tokens = 5;
   uint32 generated_tokens = 6;
+  double prompt_ms = 7;
+  double generation_ms = 8;
 }
 
 message Register {
@@ -104,6 +107,7 @@ message Register {
 message Heartbeat {
   WorkerStatus status = 1;
   repeated string active_attempts = 2;
+  repeated bytes remembered_conversations = 3;
 }
 
 message Drain {}
@@ -157,6 +161,13 @@ message WorkerStatus {
   optional uint32 busy_slots = 5;
   optional uint64 available_memory_bytes = 6;
   string memory_pressure = 7;
+  repeated Speed speeds = 8;
+}
+
+message Speed {
+  uint32 concurrency = 1;
+  double prompt_tokens_per_second = 2;
+  double generation_tokens_per_second = 3;
 }
 
 message Model {
@@ -165,6 +176,7 @@ message Model {
   uint64 size_bytes = 3;
   string quantization = 4;
   uint32 context_per_slot = 5;
+  double tokens_per_byte = 6;
 }
 
 message ListWorkersRequest {}

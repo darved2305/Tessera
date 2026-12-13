@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -403,6 +404,76 @@ func TestStoppingDuringStartupIsClean(t *testing.T) {
 	}
 	worker.signal(t, syscall.SIGTERM)
 	worker.expectExit(t, 0)
+	coordinator.signal(t, syscall.SIGTERM)
+	coordinator.expectExit(t, 0)
+}
+
+func TestConversationsResumeAfterWorkerRestart(t *testing.T) {
+	model := os.Getenv("TESSERA_TEST_MODEL")
+	if model == "" {
+		t.Skip("set TESSERA_TEST_MODEL to a GGUF file to run real inference")
+	}
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	configuration := filepath.Join(t.TempDir(), "worker.json")
+	if err := os.WriteFile(configuration, []byte(`{"memory":{"min_saving_ms":0}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(t.TempDir(), "state with spaces")
+	available := func(worker *tesserav1.Worker) bool { return worker != nil && worker.Available }
+	join := func() *process {
+		p := startProcess(t, os.Stderr, "join", "--config", configuration, "--coordinator", address, "--token-file", stateOf(address)+"/worker.token",
+			"--id", "recall", "--state-dir", state, "--model", model, "--log-level", "warn")
+		awaitWorker(t, address, "recall", "available", available)
+		return p
+	}
+	cachedTokens := func(topic string) int {
+		response, err := askAPI(t, address, filepath.Base(model), topic+strings.Repeat(" and more detail", 100), 4, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var body struct {
+			Usage struct {
+				Details struct {
+					Cached int `json:"cached_tokens"`
+				} `json:"prompt_tokens_details"`
+			} `json:"usage"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&body); err != nil || response.StatusCode != http.StatusOK {
+			t.Fatalf("got %d, %v", response.StatusCode, err)
+		}
+		return body.Usage.Details.Cached
+	}
+
+	worker := join()
+	if cachedTokens("lighthouses") > 50 || cachedTokens("volcanoes") > 50 {
+		t.Fatal("a new conversation was already remembered")
+	}
+	if cached := cachedTokens("lighthouses"); cached < 250 {
+		t.Fatalf("only %d tokens were reused after another conversation", cached)
+	}
+	worker.signal(t, syscall.SIGTERM)
+	worker.expectExit(t, 0)
+	worker = join()
+	for _, topic := range []string{"volcanoes", "lighthouses"} {
+		if cached := cachedTokens(topic); cached < 250 {
+			t.Fatalf("only %d tokens of %s were reused after a restart", cached, topic)
+		}
+	}
+	worker.signal(t, syscall.SIGTERM)
+	worker.expectExit(t, 0)
+	coordinator.signal(t, syscall.SIGTERM)
+	coordinator.expectExit(t, 0)
+}
+
+func TestUnsafeWorkerIdentityIsRefused(t *testing.T) {
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	for _, id := range []string{"..", "../../escape", "a/b"} {
+		output, err := tesseraCommand("join", "--simulate", "--coordinator", address, "--token-file", stateOf(address)+"/worker.token", "--id", id).CombinedOutput()
+		if err == nil || !strings.Contains(string(output), "worker identity") {
+			t.Fatalf("%q: got %v: %s", id, err, output)
+		}
+	}
 	coordinator.signal(t, syscall.SIGTERM)
 	coordinator.expectExit(t, 0)
 }

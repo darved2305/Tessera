@@ -14,10 +14,15 @@ import (
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 	"github.com/darved2305/Tessera/internal/engine"
+	"github.com/darved2305/Tessera/internal/prefix"
 )
 
 type chatRunner interface {
 	Chat(ctx context.Context, request engine.ChatRequest, emit func(string) error) (engine.Result, error)
+}
+
+type rememberer interface {
+	Keys() []prefix.Key
 }
 
 type executor struct {
@@ -54,6 +59,21 @@ func (e *executor) activeAttempts() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.Sorted(maps.Keys(e.active))
+}
+
+func (e *executor) remembered() [][]byte {
+	e.mu.Lock()
+	known, ok := e.runner.(rememberer)
+	e.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	keys := known.Keys()
+	encoded := make([][]byte, 0, min(len(keys), tesserav1.MaxRemembered))
+	for _, key := range keys[:min(len(keys), tesserav1.MaxRemembered)] {
+		encoded = append(encoded, key[:])
+	}
+	return encoded
 }
 
 func (e *executor) drain() {
@@ -165,9 +185,12 @@ func (e *executor) run(ctx context.Context, client tesserav1.WorkerServiceClient
 		ctx, stop = context.WithTimeout(ctx, time.Duration(start.DeadlineMs)*time.Millisecond)
 		defer stop()
 	}
-	result, err := runner.Chat(ctx, chatRequest(start), func(text string) error {
-		return stream.Send(&tesserav1.RunRequest{Message: &tesserav1.RunRequest_Output{Output: &tesserav1.Output{Text: text}}})
-	})
+	send := func(output *tesserav1.Output) error {
+		return stream.Send(&tesserav1.RunRequest{Message: &tesserav1.RunRequest_Output{Output: output}})
+	}
+	request := chatRequest(start)
+	request.Reasoning = func(text string) error { return send(&tesserav1.Output{Reasoning: text}) }
+	result, err := runner.Chat(ctx, request, func(text string) error { return send(&tesserav1.Output{Text: text}) })
 	release()
 	if err := finish(stream, describeResult(result, err)); err != nil {
 		return err
@@ -193,6 +216,8 @@ func describeResult(result engine.Result, err error) *tesserav1.Finished {
 			PromptTokens:       uint32(timings.CachedPromptTokens + timings.ProcessedPromptTokens),
 			CachedPromptTokens: uint32(timings.CachedPromptTokens),
 			GeneratedTokens:    uint32(timings.GeneratedTokens),
+			PromptMs:           timings.PromptMS,
+			GenerationMs:       timings.GenerationMS,
 		}
 	}
 	outcome := tesserav1.Outcome_OUTCOME_FAILED

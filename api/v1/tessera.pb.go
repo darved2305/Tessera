@@ -810,6 +810,7 @@ func (x *ChatMessage) GetContent() string {
 type Output struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	Reasoning     string                 `protobuf:"bytes,2,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -851,6 +852,13 @@ func (x *Output) GetText() string {
 	return ""
 }
 
+func (x *Output) GetReasoning() string {
+	if x != nil {
+		return x.Reasoning
+	}
+	return ""
+}
+
 type Finished struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	Outcome            Outcome                `protobuf:"varint,1,opt,name=outcome,proto3,enum=tessera.v1.Outcome" json:"outcome,omitempty"`
@@ -859,6 +867,8 @@ type Finished struct {
 	PromptTokens       uint32                 `protobuf:"varint,4,opt,name=prompt_tokens,json=promptTokens,proto3" json:"prompt_tokens,omitempty"`
 	CachedPromptTokens uint32                 `protobuf:"varint,5,opt,name=cached_prompt_tokens,json=cachedPromptTokens,proto3" json:"cached_prompt_tokens,omitempty"`
 	GeneratedTokens    uint32                 `protobuf:"varint,6,opt,name=generated_tokens,json=generatedTokens,proto3" json:"generated_tokens,omitempty"`
+	PromptMs           float64                `protobuf:"fixed64,7,opt,name=prompt_ms,json=promptMs,proto3" json:"prompt_ms,omitempty"`
+	GenerationMs       float64                `protobuf:"fixed64,8,opt,name=generation_ms,json=generationMs,proto3" json:"generation_ms,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -931,6 +941,20 @@ func (x *Finished) GetCachedPromptTokens() uint32 {
 func (x *Finished) GetGeneratedTokens() uint32 {
 	if x != nil {
 		return x.GeneratedTokens
+	}
+	return 0
+}
+
+func (x *Finished) GetPromptMs() float64 {
+	if x != nil {
+		return x.PromptMs
+	}
+	return 0
+}
+
+func (x *Finished) GetGenerationMs() float64 {
+	if x != nil {
+		return x.GenerationMs
 	}
 	return 0
 }
@@ -1036,11 +1060,12 @@ func (x *Register) GetStatus() *WorkerStatus {
 }
 
 type Heartbeat struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Status         *WorkerStatus          `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	ActiveAttempts []string               `protobuf:"bytes,2,rep,name=active_attempts,json=activeAttempts,proto3" json:"active_attempts,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state                   protoimpl.MessageState `protogen:"open.v1"`
+	Status                  *WorkerStatus          `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	ActiveAttempts          []string               `protobuf:"bytes,2,rep,name=active_attempts,json=activeAttempts,proto3" json:"active_attempts,omitempty"`
+	RememberedConversations [][]byte               `protobuf:"bytes,3,rep,name=remembered_conversations,json=rememberedConversations,proto3" json:"remembered_conversations,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *Heartbeat) Reset() {
@@ -1083,6 +1108,13 @@ func (x *Heartbeat) GetStatus() *WorkerStatus {
 func (x *Heartbeat) GetActiveAttempts() []string {
 	if x != nil {
 		return x.ActiveAttempts
+	}
+	return nil
+}
+
+func (x *Heartbeat) GetRememberedConversations() [][]byte {
+	if x != nil {
+		return x.RememberedConversations
 	}
 	return nil
 }
@@ -1484,6 +1516,7 @@ type WorkerStatus struct {
 	BusySlots            *uint32                `protobuf:"varint,5,opt,name=busy_slots,json=busySlots,proto3,oneof" json:"busy_slots,omitempty"`
 	AvailableMemoryBytes *uint64                `protobuf:"varint,6,opt,name=available_memory_bytes,json=availableMemoryBytes,proto3,oneof" json:"available_memory_bytes,omitempty"`
 	MemoryPressure       string                 `protobuf:"bytes,7,opt,name=memory_pressure,json=memoryPressure,proto3" json:"memory_pressure,omitempty"`
+	Speeds               []*Speed               `protobuf:"bytes,8,rep,name=speeds,proto3" json:"speeds,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1567,6 +1600,73 @@ func (x *WorkerStatus) GetMemoryPressure() string {
 	return ""
 }
 
+func (x *WorkerStatus) GetSpeeds() []*Speed {
+	if x != nil {
+		return x.Speeds
+	}
+	return nil
+}
+
+type Speed struct {
+	state                     protoimpl.MessageState `protogen:"open.v1"`
+	Concurrency               uint32                 `protobuf:"varint,1,opt,name=concurrency,proto3" json:"concurrency,omitempty"`
+	PromptTokensPerSecond     float64                `protobuf:"fixed64,2,opt,name=prompt_tokens_per_second,json=promptTokensPerSecond,proto3" json:"prompt_tokens_per_second,omitempty"`
+	GenerationTokensPerSecond float64                `protobuf:"fixed64,3,opt,name=generation_tokens_per_second,json=generationTokensPerSecond,proto3" json:"generation_tokens_per_second,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
+}
+
+func (x *Speed) Reset() {
+	*x = Speed{}
+	mi := &file_api_v1_tessera_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Speed) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Speed) ProtoMessage() {}
+
+func (x *Speed) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_tessera_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Speed.ProtoReflect.Descriptor instead.
+func (*Speed) Descriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *Speed) GetConcurrency() uint32 {
+	if x != nil {
+		return x.Concurrency
+	}
+	return 0
+}
+
+func (x *Speed) GetPromptTokensPerSecond() float64 {
+	if x != nil {
+		return x.PromptTokensPerSecond
+	}
+	return 0
+}
+
+func (x *Speed) GetGenerationTokensPerSecond() float64 {
+	if x != nil {
+		return x.GenerationTokensPerSecond
+	}
+	return 0
+}
+
 type Model struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Name           string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1574,13 +1674,14 @@ type Model struct {
 	SizeBytes      uint64                 `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	Quantization   string                 `protobuf:"bytes,4,opt,name=quantization,proto3" json:"quantization,omitempty"`
 	ContextPerSlot uint32                 `protobuf:"varint,5,opt,name=context_per_slot,json=contextPerSlot,proto3" json:"context_per_slot,omitempty"`
+	TokensPerByte  float64                `protobuf:"fixed64,6,opt,name=tokens_per_byte,json=tokensPerByte,proto3" json:"tokens_per_byte,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Model) Reset() {
 	*x = Model{}
-	mi := &file_api_v1_tessera_proto_msgTypes[20]
+	mi := &file_api_v1_tessera_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1592,7 +1693,7 @@ func (x *Model) String() string {
 func (*Model) ProtoMessage() {}
 
 func (x *Model) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[20]
+	mi := &file_api_v1_tessera_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1605,7 +1706,7 @@ func (x *Model) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Model.ProtoReflect.Descriptor instead.
 func (*Model) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{20}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Model) GetName() string {
@@ -1643,6 +1744,13 @@ func (x *Model) GetContextPerSlot() uint32 {
 	return 0
 }
 
+func (x *Model) GetTokensPerByte() float64 {
+	if x != nil {
+		return x.TokensPerByte
+	}
+	return 0
+}
+
 type ListWorkersRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1651,7 +1759,7 @@ type ListWorkersRequest struct {
 
 func (x *ListWorkersRequest) Reset() {
 	*x = ListWorkersRequest{}
-	mi := &file_api_v1_tessera_proto_msgTypes[21]
+	mi := &file_api_v1_tessera_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1663,7 +1771,7 @@ func (x *ListWorkersRequest) String() string {
 func (*ListWorkersRequest) ProtoMessage() {}
 
 func (x *ListWorkersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[21]
+	mi := &file_api_v1_tessera_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1676,7 +1784,7 @@ func (x *ListWorkersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkersRequest.ProtoReflect.Descriptor instead.
 func (*ListWorkersRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{21}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{22}
 }
 
 type ListWorkersResponse struct {
@@ -1688,7 +1796,7 @@ type ListWorkersResponse struct {
 
 func (x *ListWorkersResponse) Reset() {
 	*x = ListWorkersResponse{}
-	mi := &file_api_v1_tessera_proto_msgTypes[22]
+	mi := &file_api_v1_tessera_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1700,7 +1808,7 @@ func (x *ListWorkersResponse) String() string {
 func (*ListWorkersResponse) ProtoMessage() {}
 
 func (x *ListWorkersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[22]
+	mi := &file_api_v1_tessera_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1713,7 +1821,7 @@ func (x *ListWorkersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkersResponse.ProtoReflect.Descriptor instead.
 func (*ListWorkersResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{22}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ListWorkersResponse) GetWorkers() []*Worker {
@@ -1742,7 +1850,7 @@ type Worker struct {
 
 func (x *Worker) Reset() {
 	*x = Worker{}
-	mi := &file_api_v1_tessera_proto_msgTypes[23]
+	mi := &file_api_v1_tessera_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1754,7 +1862,7 @@ func (x *Worker) String() string {
 func (*Worker) ProtoMessage() {}
 
 func (x *Worker) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[23]
+	mi := &file_api_v1_tessera_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1767,7 +1875,7 @@ func (x *Worker) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Worker.ProtoReflect.Descriptor instead.
 func (*Worker) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{23}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Worker) GetWorkerId() string {
@@ -1898,16 +2006,19 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"deadlineMs\";\n" +
 	"\vChatMessage\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x18\n" +
-	"\acontent\x18\x02 \x01(\tR\acontent\"\x1c\n" +
+	"\acontent\x18\x02 \x01(\tR\acontent\":\n" +
 	"\x06Output\x12\x12\n" +
-	"\x04text\x18\x01 \x01(\tR\x04text\"\xf8\x01\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\x12\x1c\n" +
+	"\treasoning\x18\x02 \x01(\tR\treasoning\"\xba\x02\n" +
 	"\bFinished\x12-\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x13.tessera.v1.OutcomeR\aoutcome\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\x12#\n" +
 	"\rfinish_reason\x18\x03 \x01(\tR\ffinishReason\x12#\n" +
 	"\rprompt_tokens\x18\x04 \x01(\rR\fpromptTokens\x120\n" +
 	"\x14cached_prompt_tokens\x18\x05 \x01(\rR\x12cachedPromptTokens\x12)\n" +
-	"\x10generated_tokens\x18\x06 \x01(\rR\x0fgeneratedTokens\"\xd3\x02\n" +
+	"\x10generated_tokens\x18\x06 \x01(\rR\x0fgeneratedTokens\x12\x1b\n" +
+	"\tprompt_ms\x18\a \x01(\x01R\bpromptMs\x12#\n" +
+	"\rgeneration_ms\x18\b \x01(\x01R\fgenerationMs\"\xd3\x02\n" +
 	"\bRegister\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12\x1b\n" +
 	"\tworker_id\x18\x02 \x01(\tR\bworkerId\x12\x1f\n" +
@@ -1917,10 +2028,11 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\tsimulated\x18\x05 \x01(\bR\tsimulated\x120\n" +
 	"\bhardware\x18\x06 \x01(\v2\x14.tessera.v1.HardwareR\bhardware\x12-\n" +
 	"\aruntime\x18\a \x01(\v2\x13.tessera.v1.RuntimeR\aruntime\x120\n" +
-	"\x06status\x18\b \x01(\v2\x18.tessera.v1.WorkerStatusR\x06status\"f\n" +
+	"\x06status\x18\b \x01(\v2\x18.tessera.v1.WorkerStatusR\x06status\"\xa1\x01\n" +
 	"\tHeartbeat\x120\n" +
 	"\x06status\x18\x01 \x01(\v2\x18.tessera.v1.WorkerStatusR\x06status\x12'\n" +
-	"\x0factive_attempts\x18\x02 \x03(\tR\x0eactiveAttempts\"\a\n" +
+	"\x0factive_attempts\x18\x02 \x03(\tR\x0eactiveAttempts\x129\n" +
+	"\x18remembered_conversations\x18\x03 \x03(\fR\x17rememberedConversations\"\a\n" +
 	"\x05Drain\"\a\n" +
 	"\x05Leave\"j\n" +
 	"\n" +
@@ -1947,7 +2059,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\aRuntime\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x18\n" +
-	"\abackend\x18\x03 \x01(\tR\abackend\"\xe4\x02\n" +
+	"\abackend\x18\x03 \x01(\tR\abackend\"\x8f\x03\n" +
 	"\fWorkerStatus\x121\n" +
 	"\x06health\x18\x01 \x01(\x0e2\x19.tessera.v1.RuntimeHealthR\x06health\x12#\n" +
 	"\rhealth_detail\x18\x02 \x01(\tR\fhealthDetail\x12)\n" +
@@ -1957,16 +2069,22 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\n" +
 	"busy_slots\x18\x05 \x01(\rH\x00R\tbusySlots\x88\x01\x01\x129\n" +
 	"\x16available_memory_bytes\x18\x06 \x01(\x04H\x01R\x14availableMemoryBytes\x88\x01\x01\x12'\n" +
-	"\x0fmemory_pressure\x18\a \x01(\tR\x0ememoryPressureB\r\n" +
+	"\x0fmemory_pressure\x18\a \x01(\tR\x0ememoryPressure\x12)\n" +
+	"\x06speeds\x18\b \x03(\v2\x11.tessera.v1.SpeedR\x06speedsB\r\n" +
 	"\v_busy_slotsB\x19\n" +
-	"\x17_available_memory_bytes\"\xa0\x01\n" +
+	"\x17_available_memory_bytes\"\xa3\x01\n" +
+	"\x05Speed\x12 \n" +
+	"\vconcurrency\x18\x01 \x01(\rR\vconcurrency\x127\n" +
+	"\x18prompt_tokens_per_second\x18\x02 \x01(\x01R\x15promptTokensPerSecond\x12?\n" +
+	"\x1cgeneration_tokens_per_second\x18\x03 \x01(\x01R\x19generationTokensPerSecond\"\xc8\x01\n" +
 	"\x05Model\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06sha256\x18\x02 \x01(\tR\x06sha256\x12\x1d\n" +
 	"\n" +
 	"size_bytes\x18\x03 \x01(\x04R\tsizeBytes\x12\"\n" +
 	"\fquantization\x18\x04 \x01(\tR\fquantization\x12(\n" +
-	"\x10context_per_slot\x18\x05 \x01(\rR\x0econtextPerSlot\"\x14\n" +
+	"\x10context_per_slot\x18\x05 \x01(\rR\x0econtextPerSlot\x12&\n" +
+	"\x0ftokens_per_byte\x18\x06 \x01(\x01R\rtokensPerByte\"\x14\n" +
 	"\x12ListWorkersRequest\"C\n" +
 	"\x13ListWorkersResponse\x12,\n" +
 	"\aworkers\x18\x01 \x03(\v2\x12.tessera.v1.WorkerR\aworkers\"\xc3\x03\n" +
@@ -2020,7 +2138,7 @@ func file_api_v1_tessera_proto_rawDescGZIP() []byte {
 }
 
 var file_api_v1_tessera_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_api_v1_tessera_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_api_v1_tessera_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_api_v1_tessera_proto_goTypes = []any{
 	(Outcome)(0),                // 0: tessera.v1.Outcome
 	(RuntimeHealth)(0),          // 1: tessera.v1.RuntimeHealth
@@ -2045,10 +2163,11 @@ var file_api_v1_tessera_proto_goTypes = []any{
 	(*Gpu)(nil),                 // 20: tessera.v1.Gpu
 	(*Runtime)(nil),             // 21: tessera.v1.Runtime
 	(*WorkerStatus)(nil),        // 22: tessera.v1.WorkerStatus
-	(*Model)(nil),               // 23: tessera.v1.Model
-	(*ListWorkersRequest)(nil),  // 24: tessera.v1.ListWorkersRequest
-	(*ListWorkersResponse)(nil), // 25: tessera.v1.ListWorkersResponse
-	(*Worker)(nil),              // 26: tessera.v1.Worker
+	(*Speed)(nil),               // 23: tessera.v1.Speed
+	(*Model)(nil),               // 24: tessera.v1.Model
+	(*ListWorkersRequest)(nil),  // 25: tessera.v1.ListWorkersRequest
+	(*ListWorkersResponse)(nil), // 26: tessera.v1.ListWorkersResponse
+	(*Worker)(nil),              // 27: tessera.v1.Worker
 }
 var file_api_v1_tessera_proto_depIdxs = []int32{
 	13, // 0: tessera.v1.ConnectRequest.register:type_name -> tessera.v1.Register
@@ -2070,23 +2189,24 @@ var file_api_v1_tessera_proto_depIdxs = []int32{
 	22, // 16: tessera.v1.Heartbeat.status:type_name -> tessera.v1.WorkerStatus
 	20, // 17: tessera.v1.Hardware.gpus:type_name -> tessera.v1.Gpu
 	1,  // 18: tessera.v1.WorkerStatus.health:type_name -> tessera.v1.RuntimeHealth
-	23, // 19: tessera.v1.WorkerStatus.models:type_name -> tessera.v1.Model
-	26, // 20: tessera.v1.ListWorkersResponse.workers:type_name -> tessera.v1.Worker
-	2,  // 21: tessera.v1.Worker.state:type_name -> tessera.v1.SessionState
-	19, // 22: tessera.v1.Worker.hardware:type_name -> tessera.v1.Hardware
-	21, // 23: tessera.v1.Worker.runtime:type_name -> tessera.v1.Runtime
-	22, // 24: tessera.v1.Worker.status:type_name -> tessera.v1.WorkerStatus
-	3,  // 25: tessera.v1.WorkerService.Connect:input_type -> tessera.v1.ConnectRequest
-	6,  // 26: tessera.v1.WorkerService.Run:input_type -> tessera.v1.RunRequest
-	24, // 27: tessera.v1.ClusterService.ListWorkers:input_type -> tessera.v1.ListWorkersRequest
-	4,  // 28: tessera.v1.WorkerService.Connect:output_type -> tessera.v1.ConnectResponse
-	7,  // 29: tessera.v1.WorkerService.Run:output_type -> tessera.v1.RunResponse
-	25, // 30: tessera.v1.ClusterService.ListWorkers:output_type -> tessera.v1.ListWorkersResponse
-	28, // [28:31] is the sub-list for method output_type
-	25, // [25:28] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	24, // 19: tessera.v1.WorkerStatus.models:type_name -> tessera.v1.Model
+	23, // 20: tessera.v1.WorkerStatus.speeds:type_name -> tessera.v1.Speed
+	27, // 21: tessera.v1.ListWorkersResponse.workers:type_name -> tessera.v1.Worker
+	2,  // 22: tessera.v1.Worker.state:type_name -> tessera.v1.SessionState
+	19, // 23: tessera.v1.Worker.hardware:type_name -> tessera.v1.Hardware
+	21, // 24: tessera.v1.Worker.runtime:type_name -> tessera.v1.Runtime
+	22, // 25: tessera.v1.Worker.status:type_name -> tessera.v1.WorkerStatus
+	3,  // 26: tessera.v1.WorkerService.Connect:input_type -> tessera.v1.ConnectRequest
+	6,  // 27: tessera.v1.WorkerService.Run:input_type -> tessera.v1.RunRequest
+	25, // 28: tessera.v1.ClusterService.ListWorkers:input_type -> tessera.v1.ListWorkersRequest
+	4,  // 29: tessera.v1.WorkerService.Connect:output_type -> tessera.v1.ConnectResponse
+	7,  // 30: tessera.v1.WorkerService.Run:output_type -> tessera.v1.RunResponse
+	26, // 31: tessera.v1.ClusterService.ListWorkers:output_type -> tessera.v1.ListWorkersResponse
+	29, // [29:32] is the sub-list for method output_type
+	26, // [26:29] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_api_v1_tessera_proto_init() }
@@ -2121,7 +2241,7 @@ func file_api_v1_tessera_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1_tessera_proto_rawDesc), len(file_api_v1_tessera_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   24,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

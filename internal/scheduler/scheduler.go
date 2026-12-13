@@ -2,33 +2,121 @@ package scheduler
 
 import (
 	"cmp"
+	"slices"
 	"time"
 )
 
-type Candidate struct {
-	WorkerID     string
-	Slots        int
-	Reserved     int
-	LastAssigned time.Time
+type Policy string
+
+const (
+	FastestFinish Policy = "fastest_finish"
+	LeastBusy     Policy = "least_busy"
+)
+
+type Work struct {
+	PromptTokens int
+	OutputTokens int
 }
 
-func LeastLoaded(candidates []Candidate) (int, bool) {
-	best := -1
-	for i, candidate := range candidates {
-		if candidate.Reserved >= candidate.Slots {
+type Worker struct {
+	ID           string
+	Slots        int
+	Remaining    []time.Duration
+	LastAssigned time.Time
+	Profile      *Profile
+
+	free     []time.Duration
+	assigned int
+}
+
+type Choice struct {
+	Worker *Worker
+	Wait   time.Duration
+	Finish time.Duration
+}
+
+func Prepare(workers []*Worker) {
+	fallback, known := typicalSpeed(workers)
+	for _, worker := range workers {
+		if _, measured := worker.Profile.At(1); !measured && known {
+			worker.Profile = NewProfile([]Speed{fallback})
+		}
+		worker.free = make([]time.Duration, worker.Slots)
+		running := slices.Sorted(slices.Values(worker.Remaining))
+		for i := range min(len(running), worker.Slots) {
+			worker.free[i] = max(running[i], time.Millisecond)
+		}
+		slices.Sort(worker.free)
+		worker.assigned = len(worker.Remaining)
+	}
+}
+
+func Choose(policy Policy, workers []*Worker, work func(*Worker) (Work, bool)) (Choice, bool) {
+	var best Choice
+	for _, worker := range workers {
+		if worker.Slots == 0 {
 			continue
 		}
-		if best < 0 || compare(candidate, candidates[best]) < 0 {
-			best = i
+		request, eligible := work(worker)
+		if !eligible {
+			continue
+		}
+		candidate := Choice{Worker: worker, Wait: worker.free[0]}
+		candidate.Finish = candidate.Wait + worker.serviceTime(request)
+		if best.Worker == nil || better(policy, candidate, best) {
+			best = candidate
 		}
 	}
-	return best, best >= 0
+	return best, best.Worker != nil
 }
 
-func compare(a, b Candidate) int {
-	return cmp.Or(
-		cmp.Compare(a.Reserved*b.Slots, b.Reserved*a.Slots),
-		a.LastAssigned.Compare(b.LastAssigned),
-		cmp.Compare(a.WorkerID, b.WorkerID),
-	)
+func (c Choice) Commit() {
+	c.Worker.free[0] = max(c.Finish, time.Millisecond)
+	slices.Sort(c.Worker.free)
+	c.Worker.assigned++
 }
+
+func (w *Worker) serviceTime(work Work) time.Duration {
+	speed, known := w.Profile.At(min(w.assigned+1, w.Slots))
+	if !known {
+		return 0
+	}
+	return seconds(float64(work.PromptTokens)/speed.PromptPerSecond + float64(work.OutputTokens)/speed.GenerationPerSecond)
+}
+
+func better(policy Policy, a, b Choice) bool {
+	free := func(c Choice) int {
+		if c.Wait == 0 {
+			return 0
+		}
+		return 1
+	}
+	load := cmp.Compare(a.Worker.assigned*b.Worker.Slots, b.Worker.assigned*a.Worker.Slots)
+	order := cmp.Or(a.Worker.LastAssigned.Compare(b.Worker.LastAssigned), cmp.Compare(a.Worker.ID, b.Worker.ID))
+	if policy == FastestFinish {
+		return cmp.Or(cmp.Compare(a.Finish, b.Finish), cmp.Compare(free(a), free(b)), load, order) < 0
+	}
+	return cmp.Or(cmp.Compare(free(a), free(b)), load, order) < 0
+}
+
+func typicalSpeed(workers []*Worker) (Speed, bool) {
+	var prompt, generation []float64
+	for _, worker := range workers {
+		if speed, known := worker.Profile.At(1); known {
+			prompt = append(prompt, speed.PromptPerSecond)
+			generation = append(generation, speed.GenerationPerSecond)
+		}
+	}
+	if len(prompt) == 0 {
+		return Speed{}, false
+	}
+	slices.Sort(prompt)
+	slices.Sort(generation)
+	return Speed{Concurrency: 1, PromptPerSecond: prompt[len(prompt)/2], GenerationPerSecond: generation[len(generation)/2]}, true
+}
+
+func seconds(value float64) time.Duration {
+	return time.Duration(min(value, time.Hour.Seconds()) * float64(time.Second))
+}
+
+func (w *Worker) Busy() bool { return w.Slots == 0 || w.free[0] > 0 }

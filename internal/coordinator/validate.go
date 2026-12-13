@@ -1,8 +1,6 @@
 package coordinator
 
 import (
-	"regexp"
-
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -15,8 +13,6 @@ const (
 	maxDetailLength = 512
 )
 
-var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-
 func parseRegistration(request *tesserav1.ConnectRequest) (registration, error) {
 	register := request.GetRegister()
 	if register == nil {
@@ -26,7 +22,7 @@ func parseRegistration(request *tesserav1.ConnectRequest) (registration, error) 
 		return registration{}, status.Errorf(codes.FailedPrecondition, "protocol version %d is not supported, this coordinator uses %d",
 			register.ProtocolVersion, tesserav1.ProtocolVersion)
 	}
-	if !identifier.MatchString(register.WorkerId) || !identifier.MatchString(register.InstanceId) {
+	if !tesserav1.ValidIdentifier(register.WorkerId) || !tesserav1.ValidIdentifier(register.InstanceId) {
 		return registration{}, status.Error(codes.InvalidArgument, "worker and instance identifiers must be 1 to 64 letters, digits, dots, dashes or underscores")
 	}
 	if register.ConnectionAttempt == 0 || request.Sequence == 0 {

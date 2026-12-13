@@ -17,12 +17,14 @@ import (
 	"github.com/darved2305/Tessera/internal/config"
 	"github.com/darved2305/Tessera/internal/engine"
 	"github.com/darved2305/Tessera/internal/hardware"
+	"github.com/darved2305/Tessera/internal/memory"
 )
 
 type Timing struct {
 	RegistrationTimeout time.Duration
 	DuplicateTimeout    time.Duration
 	DrainTimeout        time.Duration
+	StableEngine        time.Duration
 	Retry               Backoff
 }
 
@@ -31,6 +33,8 @@ type Config struct {
 	ID          string
 	Simulated   bool
 	Simulation  Simulation
+	Calibration Calibration
+	Memory      memory.Config
 	Engine      config.Engine
 	Timing      Timing
 	DialOptions []grpc.DialOption
@@ -39,6 +43,9 @@ type Config struct {
 func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	if cfg.ID == "" || cfg.Coordinator == "" {
 		return errors.New("worker identity and coordinator address are required")
+	}
+	if err := cfg.Memory.Validate(); err != nil {
+		return err
 	}
 	register, err := describe(ctx, cfg)
 	if err != nil {
@@ -61,11 +68,17 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 			return errors.New("simulated speeds and slots must be positive")
 		}
 		model := simulatedModelInfo()
+		measured, err := cfg.Calibration.run(ctx, cfg.Simulation, fmt.Sprintf("simulated %v", cfg.Simulation), cfg.Engine.Slots)
+		if err != nil {
+			return err
+		}
+		model.TokensPerByte = measured.TokensPerByte
 		work.use(cfg.Simulation, model.Sha256, cfg.Engine.Slots)
 		board.update(func(status *tesserav1.WorkerStatus) {
 			status.Health = tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY
 			status.TotalSlots = uint32(cfg.Engine.Slots)
 			status.Models = []*tesserav1.Model{model}
+			status.Speeds = measured.Speeds
 		})
 	} else {
 		model, err := describeModel(ctx, cfg.Engine)
@@ -73,7 +86,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 			return err
 		}
 		runtime.Go(func() {
-			if err := superviseRuntime(runtimeCtx, cfg.Engine, model, board, work, cfg.Timing.Retry, logger); err != nil {
+			if err := superviseRuntime(runtimeCtx, cfg.Engine, model, board, work, cfg.Memory, cfg.Calibration, cfg.Timing.StableEngine, cfg.Timing.Retry, logger); err != nil {
 				fail(&runtimeError{err})
 			}
 		})

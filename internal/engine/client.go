@@ -50,6 +50,8 @@ type Message struct {
 }
 
 type ChatRequest struct {
+	Reasoning   func(string) error
+	Slot        *int
 	Messages    []Message
 	MaxTokens   int
 	Temperature float64
@@ -163,13 +165,23 @@ func (c *Client) Tokenize(ctx context.Context, text string) ([]int, error) {
 }
 
 func (c *Client) Chat(ctx context.Context, request ChatRequest, emit func(string) error) (Result, error) {
-	result, err := c.stream(ctx, "/v1/chat/completions", map[string]any{
+	body := map[string]any{
 		"messages":       request.Messages,
 		"max_tokens":     request.MaxTokens,
 		"temperature":    request.Temperature,
 		"stream":         true,
 		"stream_options": map[string]any{"include_usage": true},
-	}, decodeChatEvent, emit)
+	}
+	if request.Slot != nil {
+		body["id_slot"] = *request.Slot
+	}
+	result, err := c.stream(ctx, "/v1/chat/completions", body, func(data []byte) (event, error) {
+		decoded, err := decodeChatEvent(data)
+		if err == nil && decoded.reasoning != "" && request.Reasoning != nil {
+			err = request.Reasoning(decoded.reasoning)
+		}
+		return decoded, err
+	}, emit)
 	if err != nil {
 		return result, fmt.Errorf("chat completion: %w", err)
 	}
@@ -189,6 +201,24 @@ func (c *Client) Complete(ctx context.Context, request CompletionRequest, emit f
 		return result, fmt.Errorf("token completion: %w", err)
 	}
 	return result, nil
+}
+
+func (c *Client) SaveSlot(ctx context.Context, slot int, file string) error {
+	return c.transferSlot(ctx, slot, "save", file)
+}
+
+func (c *Client) RestoreSlot(ctx context.Context, slot int, file string) error {
+	return c.transferSlot(ctx, slot, "restore", file)
+}
+
+func (c *Client) transferSlot(ctx context.Context, slot int, action, file string) error {
+	response, err := c.send(ctx, http.MethodPost, fmt.Sprintf("/slots/%d?action=%s", slot, action), map[string]any{"filename": file})
+	if err != nil {
+		return fmt.Errorf("%s engine slot %d: %w", action, slot, err)
+	}
+	defer response.Body.Close()
+	_, err = io.Copy(io.Discard, io.LimitReader(response.Body, maxResponseBytes))
+	return err
 }
 
 func (c *Client) call(ctx context.Context, method, path string, input, output any) error {
@@ -246,10 +276,11 @@ type engineError struct {
 }
 
 type event struct {
-	finish  string
-	text    string
-	timings *Timings
-	last    bool
+	reasoning string
+	finish    string
+	text      string
+	timings   *Timings
+	last      bool
 }
 
 func (c *Client) stream(ctx context.Context, path string, input any, decode func([]byte) (event, error), emit func(string) error) (Result, error) {
@@ -323,7 +354,8 @@ func decodeChatEvent(data []byte) (event, error) {
 	var body struct {
 		Choices []struct {
 			Delta struct {
-				Content string `json:"content"`
+				Content   string `json:"content"`
+				Reasoning string `json:"reasoning_content"`
 			} `json:"delta"`
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
@@ -335,6 +367,7 @@ func decodeChatEvent(data []byte) (event, error) {
 	decoded := event{timings: body.Timings}
 	if len(body.Choices) > 0 {
 		decoded.text = body.Choices[0].Delta.Content
+		decoded.reasoning = body.Choices[0].Delta.Reasoning
 		decoded.finish = body.Choices[0].FinishReason
 	}
 	return decoded, nil

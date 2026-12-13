@@ -199,21 +199,25 @@ func (e *Engine) waitUntilReady(ctx context.Context, cfg config.Engine) error {
 }
 
 func serverArguments(cfg config.Engine, port int) []string {
-	return []string{
+	arguments := []string{
 		"--model", cfg.Model,
 		"--host", "127.0.0.1",
 		"--port", strconv.Itoa(port),
-		"--ctx-size", strconv.Itoa(cfg.ContextPerSlot * cfg.Slots),
 		"--parallel", strconv.Itoa(cfg.Slots),
 		"--gpu-layers", cfg.GPULayers,
 		"--fit", "off",
-		"--no-kv-unified",
+		"--kv-unified",
+		"--kv-unified-per-slot", strconv.Itoa(cfg.ContextPerSlot),
 		"--cache-ram", "0",
 		"--cors-origins", "localhost",
 		"--offline",
 		"--no-ui",
 		"--log-colors", "off",
 	}
+	if cfg.SlotDirectory != "" {
+		arguments = append(arguments, "--slot-save-path", cfg.SlotDirectory)
+	}
+	return arguments
 }
 
 func engineEnvironment(inherited []string, key string) []string {

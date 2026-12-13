@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
+	"github.com/darved2305/Tessera/internal/scheduler"
 )
 
 func discard() *slog.Logger { return slog.New(slog.DiscardHandler) }
@@ -28,7 +29,7 @@ type testServer struct {
 
 func serve(t *testing.T) *testServer {
 	t.Helper()
-	c, err := New(Config{HeartbeatInterval: 2 * time.Second, LeaseTimeout: testLease, Retention: testRetention, RegistrationTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second, MaxWorkers: 10, MaxQueue: 100, MaxAttempts: 2, QueueTimeout: 30 * time.Second, OfferTimeout: 5 * time.Second}, discard())
+	c, err := New(Config{HeartbeatInterval: 2 * time.Second, LeaseTimeout: testLease, Retention: testRetention, RegistrationTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second, MaxWorkers: 10, MaxQueue: 100, MaxAttempts: 2, LearningWindow: 20, Policy: scheduler.FastestFinish, QueueTimeout: 30 * time.Second, OfferTimeout: 5 * time.Second}, discard())
 	if err != nil {
 		t.Fatal(err)
 	}

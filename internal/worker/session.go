@@ -226,7 +226,7 @@ func (s *session) send(request *tesserav1.ConnectRequest) error {
 func (s *session) heartbeat(board *statusBoard) error {
 	refreshMemory(board)
 	return s.send(&tesserav1.ConnectRequest{
-		Message: &tesserav1.ConnectRequest_Heartbeat{Heartbeat: &tesserav1.Heartbeat{Status: board.snapshot(), ActiveAttempts: s.work.activeAttempts()}},
+		Message: &tesserav1.ConnectRequest_Heartbeat{Heartbeat: &tesserav1.Heartbeat{Status: board.snapshot(), ActiveAttempts: s.work.activeAttempts(), RememberedConversations: s.work.remembered()}},
 	})
 }
 

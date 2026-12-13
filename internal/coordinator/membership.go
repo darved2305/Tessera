@@ -3,11 +3,14 @@ package coordinator
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
+	"github.com/darved2305/Tessera/internal/prefix"
+	"github.com/darved2305/Tessera/internal/scheduler"
 )
 
 type (
@@ -47,6 +50,9 @@ type member struct {
 	fence         context.CancelCauseFunc
 	attempts      map[attemptID]*attempt
 	offers        chan attemptID
+	profile       *scheduler.Profile
+	remembered    map[prefix.Key]struct{}
+	reuse         scheduler.Average
 }
 
 type membership struct {
@@ -54,14 +60,22 @@ type membership struct {
 	retention    time.Duration
 	limit        int
 	members      map[workerID]*member
+	statistics   map[string]*modelStatistics
+
+	learningWindow int
+	seenModels     map[string]seenModel
 }
 
-func newMembership(leaseTimeout, retention time.Duration, limit int) *membership {
+func newMembership(leaseTimeout, retention time.Duration, limit, learningWindow int) *membership {
 	return &membership{
 		leaseTimeout: leaseTimeout,
 		retention:    retention,
 		limit:        limit,
 		members:      make(map[workerID]*member),
+		statistics:   make(map[string]*modelStatistics),
+
+		learningWindow: learningWindow,
+		seenModels:     make(map[string]seenModel),
 	}
 }
 
@@ -70,9 +84,31 @@ func (m *member) active() bool {
 		m.state == tesserav1.SessionState_SESSION_STATE_DRAINING
 }
 
-func (m *member) available() bool {
+type seenModel struct {
+	digest string
+	at     time.Time
+}
+
+func (m *membership) noteModels(now time.Time, reported []*tesserav1.Model) {
+	for _, model := range reported {
+		m.seenModels[model.Name] = seenModel{digest: model.Sha256, at: now}
+		m.seenModels[model.Sha256] = seenModel{digest: model.Sha256, at: now}
+	}
+}
+
+func (m *membership) recentModel(now time.Time, name string) (string, bool) {
+	maps.DeleteFunc(m.seenModels, func(_ string, seen seenModel) bool { return now.Sub(seen.at) > m.retention })
+	seen, found := m.seenModels[name]
+	return seen.digest, found
+}
+
+func (m *member) ready() bool {
 	return m.state == tesserav1.SessionState_SESSION_STATE_CONNECTED &&
-		m.status.GetHealth() == tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY &&
+		m.status.GetHealth() == tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY
+}
+
+func (m *member) available() bool {
+	return m.ready() &&
 		int(m.status.GetTotalSlots()) > len(m.attempts)
 }
 
@@ -94,7 +130,7 @@ func (m *membership) register(now time.Time, request registration, session sessi
 		existing.fence(errSessionReplaced)
 		existing.abandonAttempts(errWorkerLost)
 	}
-	m.members[request.worker] = &member{
+	joined := &member{
 		registration:  request,
 		session:       session,
 		state:         tesserav1.SessionState_SESSION_STATE_CONNECTED,
@@ -105,6 +141,9 @@ func (m *membership) register(now time.Time, request registration, session sessi
 		attempts:      make(map[attemptID]*attempt),
 		offers:        offers,
 	}
+	joined.refreshProfile(nil)
+	m.members[request.worker] = joined
+	m.noteModels(now, request.status.GetModels())
 	return nil
 }
 
@@ -114,7 +153,11 @@ func (m *membership) heartbeat(now time.Time, worker workerID, session sessionID
 		return err
 	}
 	current.lastHeartbeat = now
+	previous := current.status
 	current.status = heartbeat.Status
+	current.refreshProfile(previous)
+	m.noteModels(now, heartbeat.Status.GetModels())
+	current.refreshMemory(heartbeat.RememberedConversations)
 	current.reconcile(heartbeat.ActiveAttempts)
 	return nil
 }

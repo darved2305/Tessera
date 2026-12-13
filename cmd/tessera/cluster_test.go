@@ -100,9 +100,19 @@ func startCoordinator(t *testing.T, address string) (*process, string) {
 	return nil, ""
 }
 
+func workerToken(t *testing.T, address, id string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "worker.token")
+	output, err := tesseraCommand("token", "create", "--state-dir", stateOf(address), "--id", id, "--output", path).CombinedOutput()
+	if err != nil {
+		t.Fatalf("create token: %v: %s", err, output)
+	}
+	return path
+}
+
 func startSimulatedWorker(t *testing.T, address, id string) *process {
 	t.Helper()
-	return startProcess(t, nil, "join", "--simulate", "--coordinator", address, "--token-file", stateOf(address)+"/worker.token", "--id", id)
+	return startProcess(t, nil, "join", "--simulate", "--coordinator", address, "--token-file", workerToken(t, address, id), "--id", id)
 }
 
 func awaitWorker(t *testing.T, address, id string, description string, accept func(*tesserav1.Worker) bool) *tesserav1.Worker {
@@ -197,7 +207,7 @@ func TestWorkerRestartsCrashedEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	coordinator, address := startCoordinator(t, "127.0.0.1:0")
-	worker := startProcess(t, nil, "join", "--coordinator", address, "--token-file", stateOf(address)+"/worker.token", "--id", "real", "--model", link, "--slots", "2")
+	worker := startProcess(t, nil, "join", "--coordinator", address, "--token-file", workerToken(t, address, "real"), "--id", "real", "--model", link, "--slots", "2")
 	ready := func(worker *tesserav1.Worker) bool {
 		return worker != nil && worker.Available && worker.Status.BusySlots != nil
 	}
@@ -245,7 +255,7 @@ func TestRequestSurvivesWorkerCrash(t *testing.T) {
 	coordinator, address := startCoordinator(t, "127.0.0.1:0")
 	join := func(id, rate string) *process {
 		p := startProcess(t, nil, "join", "--simulate", "--simulated-prompt-rate", rate, "--coordinator", address,
-			"--token-file", stateOf(address)+"/worker.token", "--id", id)
+			"--token-file", workerToken(t, address, id), "--id", id)
 		awaitWorker(t, address, id, "available", func(worker *tesserav1.Worker) bool { return worker != nil && worker.Available })
 		return p
 	}
@@ -283,7 +293,7 @@ func TestRealModelThroughCluster(t *testing.T) {
 		t.Skip("set TESSERA_TEST_MODEL to a GGUF file to run real inference")
 	}
 	coordinator, address := startCoordinator(t, "127.0.0.1:0")
-	worker := startProcess(t, nil, "join", "--coordinator", address, "--token-file", stateOf(address)+"/worker.token", "--id", "real", "--model", model, "--slots", "2")
+	worker := startProcess(t, nil, "join", "--coordinator", address, "--token-file", workerToken(t, address, "real"), "--id", "real", "--model", model, "--slots", "2")
 	awaitWorker(t, address, "real", "available", func(worker *tesserav1.Worker) bool { return worker != nil && worker.Available })
 	for _, stream := range []bool{false, true} {
 		response, err := askAPI(t, address, filepath.Base(model), "What is the capital of France? Answer in one word.", 16, stream)
@@ -350,7 +360,7 @@ func TestJoinReportsUnusableModel(t *testing.T) {
 	if err := os.WriteFile(broken, []byte("not a model"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	output, err := tesseraCommand("join", "--coordinator", address, "--token-file", stateOf(address)+"/worker.token", "--id", "broken", "--model", broken).CombinedOutput()
+	output, err := tesseraCommand("join", "--coordinator", address, "--token-file", workerToken(t, address, "broken"), "--id", "broken", "--model", broken).CombinedOutput()
 	if err == nil || !strings.Contains(string(output), "failed to load model") {
 		t.Fatalf("got %v: %s", err, output)
 	}
@@ -367,7 +377,7 @@ func TestTokensAreRequiredAndSeparated(t *testing.T) {
 		args []string
 		want string
 	}{
-		"status with worker token": {[]string{"status", "--token-file", state + "/worker.token"}, "Unauthenticated"},
+		"status with worker token": {[]string{"status", "--token-file", workerToken(t, address, "w")}, "Unauthenticated"},
 		"join with admin token":    {[]string{"join", "--simulate", "--id", "x", "--token-file", state + "/admin.token"}, "Unauthenticated"},
 		"token of another cluster": {[]string{"status", "--token-file", foreign + "/admin.token"}, "does not match the token"},
 		"key mistaken for a token": {[]string{"status", "--token-file", state + "/coordinator.key"}, "malformed"},
@@ -413,7 +423,7 @@ func TestStoppingDuringStartupIsClean(t *testing.T) {
 	if err := os.WriteFile(model, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	worker := startProcess(t, nil, "join", "--coordinator", address, "--token-file", stateOf(address)+"/worker.token",
+	worker := startProcess(t, nil, "join", "--coordinator", address, "--token-file", workerToken(t, address, "starting"),
 		"--id", "starting", "--engine", engine, "--model", model)
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if _, err := os.Stat(started); err == nil {
@@ -442,7 +452,7 @@ func TestConversationsResumeAfterWorkerRestart(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state with spaces")
 	available := func(worker *tesserav1.Worker) bool { return worker != nil && worker.Available }
 	join := func() *process {
-		p := startProcess(t, os.Stderr, "join", "--config", configuration, "--coordinator", address, "--token-file", stateOf(address)+"/worker.token",
+		p := startProcess(t, os.Stderr, "join", "--config", configuration, "--coordinator", address, "--token-file", workerToken(t, address, "recall"),
 			"--id", "recall", "--state-dir", state, "--model", model, "--log-level", "warn")
 		awaitWorker(t, address, "recall", "available", available)
 		return p
@@ -490,11 +500,45 @@ func TestConversationsResumeAfterWorkerRestart(t *testing.T) {
 func TestUnsafeWorkerIdentityIsRefused(t *testing.T) {
 	coordinator, address := startCoordinator(t, "127.0.0.1:0")
 	for _, id := range []string{"..", "../../escape", "a/b"} {
-		output, err := tesseraCommand("join", "--simulate", "--coordinator", address, "--token-file", stateOf(address)+"/worker.token", "--id", id).CombinedOutput()
-		if err == nil || !strings.Contains(string(output), "worker identity") {
+		output, err := tesseraCommand("join", "--simulate", "--coordinator", address, "--token-file", workerToken(t, address, "x"), "--id", id).CombinedOutput()
+		if err == nil || !strings.Contains(string(output), "worker") {
 			t.Fatalf("%q: got %v: %s", id, err, output)
 		}
 	}
+	coordinator.signal(t, syscall.SIGTERM)
+	coordinator.expectExit(t, 0)
+}
+
+func TestWorkerTokenNamesAndLimitsItsWorker(t *testing.T) {
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	token := workerToken(t, address, "mac")
+	output, err := tesseraCommand("join", "--simulate", "--coordinator", address, "--token-file", token, "--id", "desk").CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "belongs to worker mac") {
+		t.Fatalf("a token joined as another worker: %v: %s", err, output)
+	}
+	content, err := os.ReadFile(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := filepath.Join(t.TempDir(), "edited.token")
+	if err := os.WriteFile(edited, []byte(strings.TrimSuffix(strings.TrimSpace(string(content)), ".mac")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	output, err = tesseraCommand("join", "--simulate", "--coordinator", address, "--token-file", edited, "--id", "desk").CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "PermissionDenied") {
+		t.Fatalf("the coordinator let a token join as another worker: %v: %s", err, output)
+	}
+	worker := startProcess(t, nil, "join", "--simulate", "--coordinator", address, "--token-file", token)
+	awaitWorker(t, address, "mac", "available", func(w *tesserav1.Worker) bool { return w != nil && w.Available })
+	listed, err := tesseraCommand("token", "list", "--state-dir", stateOf(address)).Output()
+	if err != nil || strings.TrimSpace(string(listed)) != "mac" {
+		t.Fatalf("got %q, %v", listed, err)
+	}
+	if output, err := tesseraCommand("token", "revoke", "--state-dir", stateOf(address), "--id", "mac").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	worker.expectExit(t, 1)
+	awaitWorker(t, address, "mac", "disconnected", func(w *tesserav1.Worker) bool { return w != nil && !w.Available })
 	coordinator.signal(t, syscall.SIGTERM)
 	coordinator.expectExit(t, 0)
 }

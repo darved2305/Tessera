@@ -46,6 +46,11 @@ func joinCluster(ctx context.Context, args []string, _, stderr io.Writer) error 
 	if err != nil {
 		return err
 	}
+	if named := token.Worker(); named != "" && cfg.Join.WorkerID != "" && cfg.Join.WorkerID != named {
+		return fmt.Errorf("the token belongs to worker %s, not %s", named, cfg.Join.WorkerID)
+	} else if named != "" {
+		cfg.Join.WorkerID = named
+	}
 	if cfg.Join.WorkerID == "" {
 		if cfg.Join.WorkerID, err = worker.LoadOrCreateID(directory); err != nil {
 			return err

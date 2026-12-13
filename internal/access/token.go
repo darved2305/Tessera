@@ -14,6 +14,8 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+
+	tesserav1 "github.com/darved2305/Tessera/api/v1"
 )
 
 const (
@@ -30,18 +32,26 @@ var (
 type Token struct {
 	fingerprint [sha256.Size]byte
 	secret      string
+	worker      string
 }
 
 func ParseToken(text string) (Token, error) {
 	parts := strings.Split(strings.TrimSpace(text), ".")
-	if len(parts) != 3 || parts[0] != tokenPrefix || !secretPattern.MatchString(parts[2]) {
+	if len(parts) < 3 || len(parts) > 4 || parts[0] != tokenPrefix || !secretPattern.MatchString(parts[2]) {
+		return Token{}, errors.New("token is malformed")
+	}
+	worker := ""
+	if len(parts) == 4 {
+		worker = parts[3]
+	}
+	if len(parts) == 4 && !tesserav1.ValidIdentifier(worker) {
 		return Token{}, errors.New("token is malformed")
 	}
 	fingerprint, err := hex.DecodeString(parts[1])
 	if err != nil || len(fingerprint) != sha256.Size {
 		return Token{}, errors.New("token is malformed")
 	}
-	return Token{fingerprint: [sha256.Size]byte(fingerprint), secret: parts[2]}, nil
+	return Token{fingerprint: [sha256.Size]byte(fingerprint), secret: parts[2], worker: worker}, nil
 }
 
 func ReadTokenFile(path string) (Token, error) {
@@ -57,8 +67,16 @@ func ReadTokenFile(path string) (Token, error) {
 }
 
 func (t Token) encode() string {
-	return strings.Join([]string{tokenPrefix, hex.EncodeToString(t.fingerprint[:]), t.secret}, ".")
+	parts := []string{tokenPrefix, hex.EncodeToString(t.fingerprint[:]), t.secret}
+	if t.worker != "" {
+		parts = append(parts, t.worker)
+	}
+	return strings.Join(parts, ".")
 }
+
+func (t Token) Encode() string { return t.encode() }
+
+func (t Token) Worker() string { return t.worker }
 
 func (t Token) String() string { return "[redacted token]" }
 

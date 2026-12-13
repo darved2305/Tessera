@@ -31,8 +31,9 @@ jobs:
           sudo systemctl daemon-reload
           sudo systemctl start tessera-coordinator
           state=/var/lib/private/tessera-coordinator
-          for _ in $(seq 50); do sudo test -f $state/worker.token && break; sleep 0.2; done
-          sudo cp $state/worker.token /etc/tessera/worker.token
+          for _ in $(seq 50); do sudo test -f $state/admin.token && break; sleep 0.2; done
+          sudo tessera token create --state-dir $state --id ci-worker --output /etc/tessera/worker.token
+          sudo chown -R --reference=$state $state/workers
           echo '{}' | sudo tee /etc/tessera/worker.json
           sudo mkdir -p /etc/systemd/system/tessera-worker.service.d
           printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/tessera join --simulate --config=/etc/tessera/worker.json --token-file=%%d/worker-token --state-dir=%%S/tessera-worker\n' \

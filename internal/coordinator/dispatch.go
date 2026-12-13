@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
+	"github.com/darved2305/Tessera/internal/access"
 	"github.com/darved2305/Tessera/internal/scheduler"
 )
 
@@ -383,6 +384,10 @@ func (c *Coordinator) Run(stream grpc.BidiStreamingServer[tesserav1.RunRequest, 
 		claimed, err := c.claim(first.GetClaim())
 		if err != nil {
 			return status.Error(codes.Aborted, err.Error())
+		}
+		if allowed, bound := access.WorkerID(stream.Context()); bound && allowed != string(claimed.worker) {
+			c.finishAttempt(claimed, errRevoked)
+			return status.Error(codes.PermissionDenied, "this token belongs to another worker")
 		}
 		current = claimed
 	case err := <-failed:

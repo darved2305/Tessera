@@ -32,6 +32,7 @@ type Config struct {
 type Serve struct {
 	Listen                string `json:"listen"`
 	StateDirectory        string `json:"state_directory"`
+	SharedWorkerToken     bool   `json:"allow_shared_worker_token"`
 	HeartbeatIntervalMS   int    `json:"heartbeat_interval_ms"`
 	LeaseTimeoutMS        int    `json:"lease_timeout_ms"`
 	RetentionMS           int    `json:"retention_ms"`

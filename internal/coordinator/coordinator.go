@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
+	"github.com/darved2305/Tessera/internal/access"
 	"github.com/darved2305/Tessera/internal/scheduler"
 )
 
@@ -33,6 +34,7 @@ var (
 	errRegistrationTimeout = errors.New("worker did not register in time")
 	errLeft                = errors.New("worker left")
 	errConnectionLost      = errors.New("connection to the worker was lost")
+	errRevoked             = errors.New("the worker token was revoked")
 )
 
 type Config struct {
@@ -150,6 +152,9 @@ func (c *Coordinator) Connect(stream grpc.BidiStreamingServer[tesserav1.ConnectR
 	if err != nil {
 		return err
 	}
+	if allowed, bound := access.WorkerID(ctx); bound && allowed != string(request.worker) {
+		return status.Errorf(codes.PermissionDenied, "this token belongs to worker %s", allowed)
+	}
 	session := sessionID(rand.Text())
 	logger := c.logger.With("worker", request.worker, "session", session)
 	offers := make(chan attemptID, maxSlots)
@@ -198,6 +203,9 @@ func (c *Coordinator) follow(ctx context.Context, worker workerID, session sessi
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		case request = <-received:
+		}
+		if !access.StillValid(ctx) {
+			return errRevoked
 		}
 		err := c.apply(worker, session, request)
 		if errors.Is(err, errStaleSequence) {
@@ -320,6 +328,8 @@ func closingStatus(err error) error {
 	switch {
 	case errors.Is(err, io.EOF):
 		return nil
+	case errors.Is(err, errRevoked):
+		code = codes.PermissionDenied
 	case errors.Is(err, errDuplicateWorker):
 		code = codes.AlreadyExists
 	case errors.Is(err, errStaleConnection), errors.Is(err, errSessionReplaced),

@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
@@ -35,7 +36,7 @@ func (openCluster) Connect(grpc.BidiStreamingServer[tesserav1.ConnectRequest, te
 func create(t *testing.T) (*Coordinator, string) {
 	t.Helper()
 	directory := filepath.Join(t.TempDir(), "state")
-	c, err := LoadOrCreate(directory)
+	c, err := LoadOrCreate(directory, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestEachTokenOpensOnlyItsOwnMethods(t *testing.T) {
 
 func TestCredentialsSurviveRestart(t *testing.T) {
 	first, directory := create(t)
-	second, err := LoadOrCreate(directory)
+	second, err := LoadOrCreate(directory, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +129,7 @@ func TestUnsafeStateIsRefused(t *testing.T) {
 			if err := damage(directory); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := LoadOrCreate(directory); err == nil {
+			if _, err := LoadOrCreate(directory, true); err == nil {
 				t.Fatal("unsafe state was accepted")
 			}
 		})
@@ -156,4 +157,81 @@ func FuzzParseToken(f *testing.F) {
 			t.Fatalf("token does not survive encoding: %v", err)
 		}
 	})
+}
+
+func authorizeWith(c *Coordinator, method, secret string) (context.Context, error) {
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(authorization, bearer+secret))
+	return c.authorize(ctx, method)
+}
+
+func TestWorkerTokensAreBoundAndRevocable(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "state")
+	c, err := LoadOrCreate(directory, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(directory, WorkerTokenFile)); err == nil {
+		t.Fatal("a shared worker token was created although it is off")
+	}
+	for _, method := range []string{tesserav1.WorkerService_Connect_FullMethodName, tesserav1.WorkerService_Run_FullMethodName} {
+		if _, err := authorizeWith(c, method, ""); status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("an empty token was accepted for %s: %v", method, err)
+		}
+	}
+	mac, err := CreateWorkerToken(directory, "mac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	desk, err := CreateWorkerToken(directory, "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := ParseToken(mac.Encode())
+	if err != nil || again.Worker() != "mac" || again.fingerprint != c.admin.fingerprint {
+		t.Fatalf("the token does not name its worker or coordinator: %+v, %v", again, err)
+	}
+	ctx, err := authorizeWith(c, tesserav1.WorkerService_Connect_FullMethodName, mac.secret)
+	if worker, bound := WorkerID(ctx); err != nil || !bound || worker != "mac" || !StillValid(ctx) {
+		t.Fatalf("got %q, %v, %v", worker, bound, err)
+	}
+	if _, err := authorizeWith(c, tesserav1.ClusterService_ListWorkers_FullMethodName, mac.secret); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("a worker token read the cluster: %v", err)
+	}
+	if err := RevokeWorkerToken(directory, "mac"); err != nil {
+		t.Fatal(err)
+	}
+	if StillValid(ctx) {
+		t.Fatal("a revoked token is still valid for its open connection")
+	}
+	if _, err := authorizeWith(c, tesserav1.WorkerService_Run_FullMethodName, mac.secret); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("a revoked token connected: %v", err)
+	}
+	deskConnection, err := authorizeWith(c, tesserav1.WorkerService_Run_FullMethodName, desk.secret)
+	if err != nil || !StillValid(deskConnection) {
+		t.Fatalf("revoking one worker affected another: %v", err)
+	}
+	rotated, err := CreateWorkerToken(directory, "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authorizeWith(c, tesserav1.WorkerService_Run_FullMethodName, desk.secret); status.Code(err) != codes.Unauthenticated {
+		t.Fatal("the replaced token still works")
+	}
+	if StillValid(deskConnection) {
+		t.Fatal("a connection made with the replaced token stays open")
+	}
+	if _, err := authorizeWith(c, tesserav1.WorkerService_Run_FullMethodName, rotated.secret); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"..", "a/b", ""} {
+		if _, err := CreateWorkerToken(directory, name); err == nil {
+			t.Fatalf("created a token for %q", name)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(directory, workersFolder, "desk"), []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authorizeWith(c, tesserav1.WorkerService_Run_FullMethodName, rotated.secret); err == nil {
+		t.Fatal("a damaged record was trusted")
+	}
 }

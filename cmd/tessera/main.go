@@ -26,6 +26,7 @@ Usage:
   tessera serve [flags]             start the coordinator
   tessera join [flags]              add this machine to a cluster
   tessera status [flags]            list the workers in a cluster
+  tessera token create --id NAME     issue a worker token, also revoke and list
   tessera version                   print the source revision and platform
 
 Run tessera COMMAND --help for the flags of a command.
@@ -41,6 +42,7 @@ var commands = map[string]command{
 	"join":     joinCluster,
 	"status":   showStatus,
 	"version":  showVersion,
+	"token":    manageTokens,
 }
 
 func main() {

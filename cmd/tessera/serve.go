@@ -24,6 +24,7 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 	flags.StringVar(&cfg.Serve.API.CertificateFile, "api-certificate", cfg.Serve.API.CertificateFile, "TLS certificate `file` for the API")
 	flags.StringVar(&cfg.Serve.API.KeyFile, "api-certificate-key", cfg.Serve.API.KeyFile, "TLS private key `file` for the API")
 	flags.StringVar(&cfg.Serve.StateDirectory, "state-dir", cfg.Serve.StateDirectory, "`directory` for the coordinator key and tokens")
+	flags.BoolVar(&cfg.Serve.SharedWorkerToken, "allow-shared-worker-token", cfg.Serve.SharedWorkerToken, "also accept one token for every worker")
 	flags.IntVar(&cfg.Serve.HeartbeatIntervalMS, "heartbeat-interval-ms", cfg.Serve.HeartbeatIntervalMS, "time between worker heartbeats")
 	flags.IntVar(&cfg.Serve.LeaseTimeoutMS, "lease-timeout-ms", cfg.Serve.LeaseTimeoutMS, "silence after which a worker session expires")
 	flags.StringVar(&cfg.Serve.Policy, "policy", cfg.Serve.Policy, "fastest_finish or least_busy")
@@ -64,7 +65,7 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 		return fmt.Errorf("listen for workers: %w", err)
 	}
 	defer listener.Close()
-	credentials, err := access.LoadOrCreate(directory)
+	credentials, err := access.LoadOrCreate(directory, cfg.Serve.SharedWorkerToken)
 	if err != nil {
 		return err
 	}
@@ -75,7 +76,6 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 	defer apiListener.Close()
 	logger.Info("API listening", "api", apiListener.Addr().String(), "api_key_file", filepath.Join(directory, access.APIKeyFile))
 	logger.Info("coordinator listening", "address", listener.Addr().String(),
-		"worker_token_file", filepath.Join(directory, access.WorkerTokenFile),
 		"admin_token_file", filepath.Join(directory, access.AdminTokenFile))
 	handler := api.New(api.Config{
 		RequestTimeout:  config.Milliseconds(cfg.Serve.API.RequestTimeoutMS),

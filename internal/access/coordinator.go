@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -35,16 +36,19 @@ const (
 	WorkerTokenFile = "worker.token"
 	AdminTokenFile  = "admin.token"
 	APIKeyFile      = "api.key"
+	workersFolder   = "workers"
 )
 
 type Coordinator struct {
+	directory   string
+	shared      bool
 	certificate tls.Certificate
 	worker      Token
 	admin       Token
 	apiKey      string
 }
 
-func LoadOrCreate(directory string) (*Coordinator, error) {
+func LoadOrCreate(directory string, allowSharedWorkerToken bool) (*Coordinator, error) {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return nil, fmt.Errorf("create coordinator state directory: %w", err)
 	}
@@ -56,9 +60,12 @@ func LoadOrCreate(directory string) (*Coordinator, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Coordinator{certificate: certificate}
-	for name, target := range map[string]*Token{WorkerTokenFile: &c.worker, AdminTokenFile: &c.admin} {
-		if *target, err = loadOrCreateToken(filepath.Join(directory, name), fingerprintOf(leaf)); err != nil {
+	c := &Coordinator{directory: directory, shared: allowSharedWorkerToken, certificate: certificate}
+	if c.admin, err = loadOrCreateToken(filepath.Join(directory, AdminTokenFile), fingerprintOf(leaf)); err != nil {
+		return nil, err
+	}
+	if allowSharedWorkerToken {
+		if c.worker, err = loadOrCreateToken(filepath.Join(directory, WorkerTokenFile), fingerprintOf(leaf)); err != nil {
 			return nil, err
 		}
 	}
@@ -80,41 +87,164 @@ func (c *Coordinator) ServerOptions() []grpc.ServerOption {
 			Certificates: []tls.Certificate{c.certificate},
 		})),
 		grpc.UnaryInterceptor(func(ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-			if err := c.authorize(ctx, info.FullMethod); err != nil {
+			ctx, err := c.authorize(ctx, info.FullMethod)
+			if err != nil {
 				return nil, err
 			}
 			return handler(ctx, request)
 		}),
 		grpc.StreamInterceptor(func(server any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-			if err := c.authorize(stream.Context(), info.FullMethod); err != nil {
+			ctx, err := c.authorize(stream.Context(), info.FullMethod)
+			if err != nil {
 				return err
 			}
-			return handler(server, stream)
+			return handler(server, &authorizedStream{ServerStream: stream, ctx: ctx})
 		}),
 	}
 }
 
-func (c *Coordinator) authorize(ctx context.Context, method string) error {
-	var required Token
+type authorizedStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s *authorizedStream) Context() context.Context { return s.ctx }
+
+type grantKey struct{}
+
+type grant struct {
+	worker    string
+	hash      [sha256.Size]byte
+	directory string
+}
+
+func WorkerID(ctx context.Context) (string, bool) {
+	held, found := ctx.Value(grantKey{}).(grant)
+	return held.worker, found
+}
+
+func StillValid(ctx context.Context) bool {
+	held, found := ctx.Value(grantKey{}).(grant)
+	if !found {
+		return true
+	}
+	stored, err := readWorkerHash(held.directory, held.worker)
+	return err == nil && subtle.ConstantTimeCompare(stored[:], held.hash[:]) == 1
+}
+
+func (c *Coordinator) authorize(ctx context.Context, method string) (context.Context, error) {
+	worker := false
 	switch method {
 	case grpc_health_v1.Health_Check_FullMethodName:
-		return nil
+		return ctx, nil
 	case tesserav1.WorkerService_Connect_FullMethodName, tesserav1.WorkerService_Run_FullMethodName:
-		required = c.worker
+		worker = true
 	case tesserav1.ClusterService_ListWorkers_FullMethodName:
-		required = c.admin
 	default:
-		return status.Error(codes.PermissionDenied, "method is not available")
+		return ctx, status.Error(codes.PermissionDenied, "method is not available")
 	}
 	values := metadata.ValueFromIncomingContext(ctx, authorization)
 	if len(values) != 1 {
-		return status.Error(codes.Unauthenticated, "a token is required")
+		return ctx, status.Error(codes.Unauthenticated, "a token is required")
 	}
 	secret, found := strings.CutPrefix(values[0], bearer)
-	if !found || subtle.ConstantTimeCompare([]byte(secret), []byte(required.secret)) != 1 {
-		return status.Error(codes.Unauthenticated, "token is not valid for this request")
+	denied := status.Error(codes.Unauthenticated, "token is not valid for this request")
+	if !found {
+		return ctx, denied
+	}
+	if !worker {
+		if subtle.ConstantTimeCompare([]byte(secret), []byte(c.admin.secret)) != 1 {
+			return ctx, denied
+		}
+		return ctx, nil
+	}
+	if c.shared && subtle.ConstantTimeCompare([]byte(secret), []byte(c.worker.secret)) == 1 {
+		return ctx, nil
+	}
+	held, found := c.findWorker(secret)
+	if !found {
+		return ctx, denied
+	}
+	return context.WithValue(ctx, grantKey{}, held), nil
+}
+
+func (c *Coordinator) findWorker(secret string) (grant, bool) {
+	hash := sha256.Sum256([]byte(secret))
+	names, err := ListWorkerTokens(c.directory)
+	if err != nil {
+		return grant{}, false
+	}
+	for _, name := range names {
+		stored, err := readWorkerHash(c.directory, name)
+		if err == nil && subtle.ConstantTimeCompare(stored[:], hash[:]) == 1 {
+			return grant{worker: name, hash: hash, directory: c.directory}, true
+		}
+	}
+	return grant{}, false
+}
+
+func CreateWorkerToken(directory, worker string) (Token, error) {
+	if !tesserav1.ValidIdentifier(worker) {
+		return Token{}, fmt.Errorf("worker identity %q must be 1 to 64 letters, digits, dots, dashes or underscores", worker)
+	}
+	if err := os.MkdirAll(filepath.Join(directory, workersFolder), 0o700); err != nil {
+		return Token{}, fmt.Errorf("create worker token directory: %w", err)
+	}
+	key, err := loadOrCreateKey(filepath.Join(directory, keyFile))
+	if err != nil {
+		return Token{}, err
+	}
+	_, leaf, err := selfSign(key)
+	if err != nil {
+		return Token{}, err
+	}
+	token := Token{fingerprint: fingerprintOf(leaf), secret: rand.Text() + rand.Text(), worker: worker}
+	hash := sha256.Sum256([]byte(token.secret))
+	path := filepath.Join(directory, workersFolder, worker)
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Token{}, fmt.Errorf("replace worker token: %w", err)
+	}
+	return token, writePrivate(path, []byte(hex.EncodeToString(hash[:])+"\n"))
+}
+
+func RevokeWorkerToken(directory, worker string) error {
+	if !tesserav1.ValidIdentifier(worker) {
+		return fmt.Errorf("worker identity %q is not valid", worker)
+	}
+	if err := os.Remove(filepath.Join(directory, workersFolder, worker)); err != nil {
+		return fmt.Errorf("revoke worker token: %w", err)
 	}
 	return nil
+}
+
+func ListWorkerTokens(directory string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(directory, workersFolder))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list worker tokens: %w", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && tesserav1.ValidIdentifier(entry.Name()) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names, nil
+}
+
+func readWorkerHash(directory, worker string) ([sha256.Size]byte, error) {
+	var hash [sha256.Size]byte
+	content, err := readPrivate(filepath.Join(directory, workersFolder, worker))
+	if err != nil {
+		return hash, err
+	}
+	decoded, err := hex.DecodeString(strings.TrimSpace(string(content)))
+	if err != nil || len(decoded) != sha256.Size {
+		return hash, fmt.Errorf("worker token record for %s is damaged", worker)
+	}
+	return [sha256.Size]byte(decoded), nil
 }
 
 func loadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {

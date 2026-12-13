@@ -11,7 +11,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
+
+const discoveryTimeout = 30 * time.Second
 
 type Runtime struct {
 	Path    string   `json:"path"`
@@ -53,9 +56,15 @@ func Discover(ctx context.Context, binary string) (Runtime, error) {
 }
 
 func runtimeOutput(ctx context.Context, path, flag string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
+	defer cancel()
 	command := exec.CommandContext(ctx, path, flag)
+	command.WaitDelay = time.Second
 	command.Env = engineEnvironment(os.Environ(), "")
 	output, err := command.CombinedOutput()
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("run %s %s: %w", path, flag, ctx.Err())
+	}
 	if err != nil {
 		return "", fmt.Errorf("run %s %s: %w", path, flag, err)
 	}

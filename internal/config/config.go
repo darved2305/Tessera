@@ -12,10 +12,26 @@ import (
 	"time"
 )
 
+const DefaultAddress = "127.0.0.1:7420"
+
 type Config struct {
 	LogLevel  string `json:"log_level"`
 	LogFormat string `json:"log_format"`
 	Engine    Engine `json:"engine"`
+	Serve     Serve  `json:"serve"`
+	Join      Join   `json:"join"`
+}
+
+type Serve struct {
+	Listen               string `json:"listen"`
+	AllowInsecureNetwork bool   `json:"allow_insecure_network"`
+	HeartbeatIntervalMS  int    `json:"heartbeat_interval_ms"`
+	LeaseTimeoutMS       int    `json:"lease_timeout_ms"`
+}
+
+type Join struct {
+	Coordinator string `json:"coordinator"`
+	WorkerID    string `json:"worker_id"`
 }
 
 type Engine struct {
@@ -41,6 +57,12 @@ func Default() Config {
 			StartupTimeoutMS: 60_000,
 			StopTimeoutMS:    5_000,
 		},
+		Serve: Serve{
+			Listen:              DefaultAddress,
+			HeartbeatIntervalMS: 2_000,
+			LeaseTimeoutMS:      6_000,
+		},
+		Join: Join{Coordinator: DefaultAddress},
 	}
 }
 

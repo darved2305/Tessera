@@ -1,0 +1,151 @@
+package worker
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"google.golang.org/grpc"
+
+	tesserav1 "github.com/darved2305/Tessera/api/v1"
+	"github.com/darved2305/Tessera/internal/config"
+	"github.com/darved2305/Tessera/internal/engine"
+	"github.com/darved2305/Tessera/internal/hardware"
+)
+
+type Config struct {
+	Coordinator string
+	ID          string
+	Simulated   bool
+	Engine      config.Engine
+	DialOptions []grpc.DialOption
+}
+
+func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
+	if cfg.ID == "" || cfg.Coordinator == "" {
+		return errors.New("worker identity and coordinator address are required")
+	}
+	register, err := describe(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	ctx, fail := context.WithCancelCause(ctx)
+	defer fail(nil)
+	runtimeCtx, stopRuntime := context.WithCancel(context.WithoutCancel(ctx))
+	var runtime sync.WaitGroup
+	release := func() {
+		stopRuntime()
+		runtime.Wait()
+	}
+	defer release()
+
+	board := newStatusBoard(&tesserav1.WorkerStatus{Health: tesserav1.RuntimeHealth_RUNTIME_HEALTH_STARTING})
+	if cfg.Simulated {
+		board = newStatusBoard(&tesserav1.WorkerStatus{
+			Health:     tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY,
+			TotalSlots: uint32(cfg.Engine.Slots),
+		})
+	} else {
+		model, err := describeModel(ctx, cfg.Engine)
+		if err != nil {
+			return err
+		}
+		runtime.Go(func() {
+			if err := superviseRuntime(runtimeCtx, cfg.Engine, model, board, logger); err != nil {
+				fail(&runtimeError{err})
+			}
+		})
+	}
+	refreshMemory(board)
+
+	l := &link{
+		address:     cfg.Coordinator,
+		dialOptions: cfg.DialOptions,
+		register:    register,
+		board:       board,
+		release:     release,
+		logger:      logger,
+	}
+	if err := l.maintain(ctx); err != nil {
+		return err
+	}
+	if failure, ok := errors.AsType[*runtimeError](context.Cause(ctx)); ok {
+		return failure.err
+	}
+	return nil
+}
+
+type runtimeError struct {
+	err error
+}
+
+func (e *runtimeError) Error() string { return e.err.Error() }
+
+func describe(ctx context.Context, cfg Config) (*tesserav1.Register, error) {
+	machine, err := hardware.Detect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		return nil, fmt.Errorf("read hostname: %w", err)
+	}
+	register := &tesserav1.Register{
+		ProtocolVersion: tesserav1.ProtocolVersion,
+		WorkerId:        cfg.ID,
+		InstanceId:      rand.Text(),
+		Simulated:       cfg.Simulated,
+		Hardware: &tesserav1.Hardware{
+			Hostname:      hostname,
+			Os:            machine.OS,
+			OsVersion:     machine.OSVersion,
+			Architecture:  machine.Architecture,
+			CpuModel:      machine.CPU.Model,
+			LogicalCores:  uint32(machine.CPU.LogicalCores),
+			MemoryBytes:   machine.Memory.TotalBytes,
+			UnifiedMemory: machine.Memory.Unified,
+		},
+		Runtime: &tesserav1.Runtime{Engine: "simulated", Backend: "none"},
+	}
+	if cfg.Simulated {
+		for _, gpu := range machine.GPUs {
+			register.Hardware.Gpus = append(register.Hardware.Gpus, &tesserav1.Gpu{Name: gpu.Name})
+		}
+		return register, nil
+	}
+	if err := cfg.Engine.Validate(); err != nil {
+		return nil, err
+	}
+	runtime, err := engine.Discover(ctx, cfg.Engine.Binary)
+	if err != nil {
+		return nil, err
+	}
+	backend := runtime.Backend
+	if cfg.Engine.GPULayers == "0" {
+		backend = "cpu"
+	}
+	register.Runtime = &tesserav1.Runtime{Engine: "llama.cpp", Version: runtime.Version, Backend: backend}
+	for _, device := range runtime.Devices {
+		if device.MemoryBytes > 0 {
+			register.Hardware.Gpus = append(register.Hardware.Gpus, &tesserav1.Gpu{Name: device.Name, MemoryBytes: &device.MemoryBytes})
+		}
+	}
+	return register, nil
+}
+
+func describeModel(ctx context.Context, cfg config.Engine) (*tesserav1.Model, error) {
+	digest, err := engine.VerifyModel(ctx, cfg.Model, cfg.ModelSHA256)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Stat(cfg.Model)
+	if err != nil {
+		return nil, fmt.Errorf("read model size: %w", err)
+	}
+	return &tesserav1.Model{Name: filepath.Base(cfg.Model), Sha256: digest, SizeBytes: uint64(file.Size())}, nil
+}

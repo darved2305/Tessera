@@ -1,0 +1,161 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	tesserav1 "github.com/darved2305/Tessera/api/v1"
+	"github.com/darved2305/Tessera/internal/config"
+)
+
+const statusTimeout = 5 * time.Second
+
+func showStatus(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	cfg := config.Default()
+	flags := newFlags("status", &cfg, stderr)
+	flags.StringVar(&cfg.Join.Coordinator, "coordinator", cfg.Join.Coordinator, "coordinator `address`")
+	asJSON := flags.Bool("json", false, "print JSON")
+	if err := parseFlags(flags, &cfg, args); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
+	defer cancel()
+	connection, err := grpc.NewClient(cfg.Join.Coordinator, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return fmt.Errorf("connect to coordinator: %w", err)
+	}
+	defer connection.Close()
+	cluster, err := tesserav1.NewClusterServiceClient(connection).ListWorkers(ctx, &tesserav1.ListWorkersRequest{})
+	if err != nil {
+		return fmt.Errorf("list workers at %s: %w", cfg.Join.Coordinator, err)
+	}
+	if *asJSON {
+		encoded, err := protojson.MarshalOptions{Multiline: true, EmitUnpopulated: true}.Marshal(cluster)
+		if err != nil {
+			return fmt.Errorf("encode workers: %w", err)
+		}
+		_, err = fmt.Fprintln(stdout, string(encoded))
+		return err
+	}
+	return printWorkers(stdout, cluster.Workers)
+}
+
+func printWorkers(w io.Writer, workers []*tesserav1.Worker) error {
+	if len(workers) == 0 {
+		_, err := fmt.Fprintln(w, "No workers have joined.")
+		return err
+	}
+	var text strings.Builder
+	table := tabwriter.NewWriter(&text, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "WORKER\tSESSION\tRUNTIME\tSLOTS\tHEARTBEAT\tBACKEND\tMEMORY\tMODELS")
+	for _, worker := range workers {
+		status := worker.GetStatus()
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s ago\t%s\t%s\t%s\n",
+			worker.WorkerId,
+			enumName(worker.State.String(), "SESSION_STATE_"),
+			describeRuntime(worker),
+			describeSlots(worker),
+			(time.Duration(worker.LastHeartbeatAgeMs) * time.Millisecond).Round(100*time.Millisecond),
+			describeBackend(worker),
+			describeMemory(worker),
+			describeModels(status.GetModels()),
+		)
+	}
+	if err := table.Flush(); err != nil {
+		return err
+	}
+
+	hosts := make(map[string]int)
+	available, simulated := 0, 0
+	fmt.Fprintln(&text)
+	for _, worker := range workers {
+		hardware := worker.GetHardware()
+		hosts[hardware.GetHostname()]++
+		if worker.Available {
+			available++
+		}
+		if worker.Simulated {
+			simulated++
+		}
+		fmt.Fprintf(&text, "%s: %s, %d cores, %s %s on %s\n", worker.WorkerId, hardware.GetCpuModel(),
+			hardware.GetLogicalCores(), hardware.GetOs(), hardware.GetOsVersion(), hardware.GetHostname())
+		if detail := worker.GetStatus().GetHealthDetail(); detail != "" {
+			fmt.Fprintf(&text, "  %s\n", strings.ReplaceAll(detail, "\n", " "))
+		}
+	}
+	fmt.Fprintf(&text, "\n%s, %d available, %d simulated, on %s.\n",
+		plural(len(workers), "worker"), available, simulated, plural(len(hosts), "host"))
+	_, err := io.WriteString(w, printable(text.String()))
+	return err
+}
+
+func enumName(name, prefix string) string {
+	return strings.ToLower(strings.TrimPrefix(name, prefix))
+}
+
+func reporting(worker *tesserav1.Worker) bool {
+	return worker.State == tesserav1.SessionState_SESSION_STATE_CONNECTED ||
+		worker.State == tesserav1.SessionState_SESSION_STATE_DRAINING
+}
+
+func describeRuntime(worker *tesserav1.Worker) string {
+	if !reporting(worker) {
+		return "unknown"
+	}
+	return enumName(worker.GetStatus().GetHealth().String(), "RUNTIME_HEALTH_")
+}
+
+func describeSlots(worker *tesserav1.Worker) string {
+	status := worker.GetStatus()
+	switch {
+	case !reporting(worker):
+		return "unknown"
+	case status.GetTotalSlots() == 0:
+		return "0"
+	case status.BusySlots == nil:
+		return fmt.Sprintf("%d, use unknown", status.TotalSlots)
+	default:
+		return fmt.Sprintf("%d of %d free", status.TotalSlots-status.GetBusySlots(), status.TotalSlots)
+	}
+}
+
+func describeBackend(worker *tesserav1.Worker) string {
+	if worker.Simulated {
+		return "simulated"
+	}
+	return worker.GetRuntime().GetBackend()
+}
+
+func describeMemory(worker *tesserav1.Worker) string {
+	total := gibibytes(worker.GetHardware().GetMemoryBytes())
+	if !reporting(worker) || worker.GetStatus().AvailableMemoryBytes == nil {
+		return total
+	}
+	return gibibytes(worker.Status.GetAvailableMemoryBytes()) + " free of " + total
+}
+
+func describeModels(models []*tesserav1.Model) string {
+	if len(models) == 0 {
+		return "none"
+	}
+	names := make([]string, 0, len(models))
+	for _, model := range models {
+		names = append(names, fmt.Sprintf("%s@%s", model.Name, model.Sha256[:min(8, len(model.Sha256))]))
+	}
+	return strings.Join(names, ", ")
+}
+
+func plural(count int, noun string) string {
+	if count == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", count, noun)
+}

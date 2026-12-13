@@ -1,9 +1,13 @@
 package engine
 
 import (
+	"context"
+	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseDevices(t *testing.T) {
@@ -33,6 +37,22 @@ func TestParseDevices(t *testing.T) {
 				t.Fatalf("got backend %q, want %q", backend, test.backend)
 			}
 		})
+	}
+}
+
+func TestDiscoverStopsWaitingForHungEngine(t *testing.T) {
+	binary := fakeModel(t, "#!/bin/sh\nsleep 60\n")
+	if err := os.Chmod(binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	if _, err := Discover(ctx, binary); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want a deadline error", err)
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("gave up after %v", elapsed)
 	}
 }
 

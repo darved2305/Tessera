@@ -21,6 +21,9 @@ Usage:
   tessera hardware [flags]          report this machine and its inference runtime
   tessera run [flags] PROMPT        stream one answer from a local model
   tessera bench [flags]             measure a local model
+  tessera serve [flags]             start the coordinator
+  tessera join [flags]              add this machine to a cluster
+  tessera status [flags]            list the workers in a cluster
 
 Run tessera COMMAND --help for the flags of a command.
 `
@@ -31,6 +34,9 @@ var commands = map[string]command{
 	"hardware": reportHardware,
 	"run":      runPrompt,
 	"bench":    runBenchmark,
+	"serve":    serveCluster,
+	"join":     joinCluster,
+	"status":   showStatus,
 }
 
 func main() {

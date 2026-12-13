@@ -1,0 +1,135 @@
+syntax = "proto3";
+
+package tessera.v1;
+
+option go_package = "github.com/darved2305/Tessera/api/v1;tesserav1";
+
+service WorkerService {
+  rpc Connect(stream ConnectRequest) returns (stream ConnectResponse);
+}
+
+service ClusterService {
+  rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
+}
+
+message ConnectRequest {
+  uint64 sequence = 1;
+  string session_id = 2;
+  oneof message {
+    Register register = 3;
+    Heartbeat heartbeat = 4;
+    Drain drain = 5;
+    Leave leave = 6;
+  }
+}
+
+message ConnectResponse {
+  string session_id = 1;
+  oneof message {
+    Registered registered = 2;
+    Acknowledged acknowledged = 3;
+  }
+}
+
+message Register {
+  uint32 protocol_version = 1;
+  string worker_id = 2;
+  string instance_id = 3;
+  uint64 connection_attempt = 4;
+  bool simulated = 5;
+  Hardware hardware = 6;
+  Runtime runtime = 7;
+  WorkerStatus status = 8;
+}
+
+message Heartbeat {
+  WorkerStatus status = 1;
+}
+
+message Drain {}
+
+message Leave {}
+
+message Registered {
+  uint64 heartbeat_interval_ms = 1;
+  uint64 lease_timeout_ms = 2;
+}
+
+message Acknowledged {
+  uint64 sequence = 1;
+}
+
+message Hardware {
+  string hostname = 1;
+  string os = 2;
+  string os_version = 3;
+  string architecture = 4;
+  string cpu_model = 5;
+  uint32 logical_cores = 6;
+  uint64 memory_bytes = 7;
+  bool unified_memory = 8;
+  repeated Gpu gpus = 9;
+}
+
+message Gpu {
+  string name = 1;
+  optional uint64 memory_bytes = 2;
+}
+
+message Runtime {
+  string engine = 1;
+  string version = 2;
+  string backend = 3;
+}
+
+enum RuntimeHealth {
+  RUNTIME_HEALTH_UNSPECIFIED = 0;
+  RUNTIME_HEALTH_STARTING = 1;
+  RUNTIME_HEALTH_READY = 2;
+  RUNTIME_HEALTH_FAILED = 3;
+}
+
+message WorkerStatus {
+  RuntimeHealth health = 1;
+  string health_detail = 2;
+  repeated Model models = 3;
+  uint32 total_slots = 4;
+  optional uint32 busy_slots = 5;
+  optional uint64 available_memory_bytes = 6;
+  string memory_pressure = 7;
+}
+
+message Model {
+  string name = 1;
+  string sha256 = 2;
+  uint64 size_bytes = 3;
+  string quantization = 4;
+  uint32 context_per_slot = 5;
+}
+
+message ListWorkersRequest {}
+
+message ListWorkersResponse {
+  repeated Worker workers = 1;
+}
+
+enum SessionState {
+  SESSION_STATE_UNSPECIFIED = 0;
+  SESSION_STATE_CONNECTED = 1;
+  SESSION_STATE_DRAINING = 2;
+  SESSION_STATE_DISCONNECTED = 3;
+  SESSION_STATE_EXPIRED = 4;
+}
+
+message Worker {
+  string worker_id = 1;
+  string session_id = 2;
+  SessionState state = 3;
+  bool available = 4;
+  bool simulated = 5;
+  Hardware hardware = 6;
+  Runtime runtime = 7;
+  WorkerStatus status = 8;
+  uint64 last_heartbeat_age_ms = 9;
+  uint64 session_age_ms = 10;
+}

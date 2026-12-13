@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 
 func tesseraCommand(args ...string) *exec.Cmd {
 	command := exec.Command(os.Args[0], args...)
-	command.Env = append(os.Environ(), runAsTessera+"=1")
+	command.Env = append(os.Environ(), runAsTessera+"=1", "GORACE=atexit_sleep_ms=0 halt_on_error=1")
 	return command
 }
 

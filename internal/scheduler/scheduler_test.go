@@ -108,3 +108,17 @@ func TestProfileLearnsAndInterpolates(t *testing.T) {
 		t.Fatalf("tiny or untimed samples changed the profile to %+v", after)
 	}
 }
+
+func TestShortPromptsDoNotHideTheRealSpeed(t *testing.T) {
+	p := NewProfile([]Speed{{1, 1400, 50}})
+	for range 20 {
+		p.Observe(1, 2000, 1430*time.Millisecond, 100, 2*time.Second, 20)
+		p.Observe(1, 20, 80*time.Millisecond, 100, 2*time.Second, 20)
+	}
+	if speed, _ := p.At(1); speed.PromptPerSecond < 1300 {
+		t.Fatalf("follow-up questions lowered the learned reading speed to %v", speed.PromptPerSecond)
+	}
+	if measured := p.Measured(); len(measured) != 1 || measured[0].Concurrency != 1 {
+		t.Fatalf("got %+v", measured)
+	}
+}

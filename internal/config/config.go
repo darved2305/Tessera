@@ -74,6 +74,7 @@ type Join struct {
 	CalibrationTokens     int    `json:"calibration_output_tokens"`
 	CalibrationTimeoutMS  int    `json:"calibration_timeout_ms"`
 	CalibrationTargetMS   int    `json:"calibration_target_ms"`
+	LearningWindow        int    `json:"learning_window"`
 	SimulatedPromptRate   int    `json:"simulated_prompt_tokens_per_second"`
 	SimulatedOutputRate   int    `json:"simulated_output_tokens_per_second"`
 }
@@ -162,6 +163,7 @@ func Default() Config {
 			CalibrationTokens:     24,
 			CalibrationTimeoutMS:  10_000,
 			CalibrationTargetMS:   1_000,
+			LearningWindow:        20,
 			SimulatedPromptRate:   1_000,
 			SimulatedOutputRate:   50,
 		},
@@ -258,6 +260,7 @@ func (j Join) Validate() error {
 		"join calibration_output_tokens": j.CalibrationTokens,
 		"join calibration_timeout_ms":    j.CalibrationTimeoutMS,
 		"join calibration_target_ms":     j.CalibrationTargetMS,
+		"join learning_window":           j.LearningWindow,
 	}); err != nil {
 		return err
 	}

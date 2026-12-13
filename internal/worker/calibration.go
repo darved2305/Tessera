@@ -29,6 +29,7 @@ type Calibration struct {
 	MaxOutputTokens int
 	Target          time.Duration
 	Timeout         time.Duration
+	LearningWindow  int
 }
 
 type measurement struct {

@@ -177,20 +177,20 @@ func TestInvalidRequestsNeverReachAWorker(t *testing.T) {
 		body string
 		want int
 	}{
-		"empty":           {``, 400},
-		"not JSON":        {`hello`, 400},
-		"trailing data":   {question + `} {}`, 400},
-		"no model":        {`{"messages":[{"role":"user","content":"hi"}]}`, 400},
-		"no messages":     {`{"model":"m","messages":[]}`, 400},
-		"tools":           {question + `,"tools":[]}`, 400},
-		"tool role":       {`{"model":"m","messages":[{"role":"tool","content":"x"}]}`, 400},
-		"image content":   {`{"model":"m","messages":[{"role":"user","content":[{"type":"image_url"}]}]}`, 400},
-		"two choices":     {question + `,"n":2}`, 400},
-		"zero tokens":     {question + `,"max_tokens":0}`, 400},
-		"too many tokens": {question + `,"max_completion_tokens":101}`, 400},
-		"bad temperature": {question + `,"temperature":3}`, 400},
-		"too large":       {`{"model":"` + strings.Repeat("x", tesserav1.MaxPromptBytes) + `"}`, 413},
-		"deeply nested":   {strings.Repeat(`[`, 100_000), 400},
+		"empty":              {``, 400},
+		"not JSON":           {`hello`, 400},
+		"trailing data":      {question + `} {}`, 400},
+		"no model":           {`{"messages":[{"role":"user","content":"hi"}]}`, 400},
+		"no messages":        {`{"model":"m","messages":[]}`, 400},
+		"two choices":        {question + `,"n":2}`, 400},
+		"zero tokens":        {question + `,"max_tokens":0}`, 400},
+		"too many tokens":    {question + `,"max_completion_tokens":101}`, 400},
+		"bad temperature":    {question + `,"temperature":3}`, 400},
+		"too large":          {`{"model":"` + strings.Repeat("x", tesserav1.MaxPromptBytes) + `"}`, 413},
+		"unknown field":      {question + `,"logprobs":true}`, 400},
+		"unknown with tools": {question + `,"tools":[],"logprobs":true}`, 400},
+		"nested content":     {`{"model":"m","messages":[{"role":"user","content":` + strings.Repeat("[", 5000) + strings.Repeat("]", 5000) + `}]}`, 400},
+		"deeply nested":      {strings.Repeat(`[`, 100_000), 400},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if response, content := post(t, server, test.body); response.StatusCode != test.want {
@@ -282,5 +282,107 @@ func TestReasoningIsSeparateFromTheAnswer(t *testing.T) {
 	}
 	if _, whole := post(t, server, question+`}`); !strings.Contains(whole, `"content":"42"`) || !strings.Contains(whole, `"reasoning_content":"let me think"`) {
 		t.Fatalf("unexpected answer: %s", whole)
+	}
+}
+
+func TestCodingToolStreamHidesEngineDetails(t *testing.T) {
+	events := []string{
+		`{"type":"message_start","message":{"id":"m1","role":"assistant","model":"/private/path/model.gguf","content":[]}}`,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"read"}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\"a.go\"}"}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":7},"timings":{"prompt_ms":1}}`,
+		`{"type":"message_stop"}`,
+	}
+	var received coordinator.Request
+	server := start(t, func(_ context.Context, request coordinator.Request, emit coordinator.Emit) (coordinator.Answer, error) {
+		received = request
+		for _, event := range events {
+			if err := emit("mac", 1, &tesserav1.Output{Event: []byte(event)}); err != nil {
+				return coordinator.Answer{}, err
+			}
+		}
+		return coordinator.Answer{Worker: "mac", Attempts: 1}, nil
+	})
+	body := `{"model":"m","max_tokens":32000,"stream":true,"system":[{"type":"text","text":"rules"}],"tools":[{"name":"read","input_schema":{}}],` +
+		`"metadata":{"user_id":"secret"},"context_management":{},"messages":[{"role":"user","content":[{"type":"text","text":"fix it"}]}]}`
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/v1/messages?beta=true", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("X-Api-Key", "key")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	content, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(content)
+	if response.StatusCode != 200 || strings.Contains(text, "/private/path") || strings.Contains(text, "timings") || strings.Contains(text, "[DONE]") {
+		t.Fatalf("got %d: %s", response.StatusCode, text)
+	}
+	for _, want := range []string{"event: message_start\ndata: ", `"model":"m"`, "event: content_block_delta\n", `"partial_json":"{\"path\":\"a.go\"}"`, "event: message_stop\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("stream is missing %q: %s", want, text)
+		}
+	}
+	encoded := string(received.EncodedBody)
+	if received.MaxTokens != 100 || received.API != tesserav1.API_API_MESSAGES || strings.Contains(encoded, "secret") || !strings.Contains(encoded, `"tools"`) || !strings.Contains(encoded, `"max_tokens":100`) {
+		t.Fatalf("unexpected request %+v with body %s", received, encoded)
+	}
+}
+
+func TestToolsOnChatEndpoint(t *testing.T) {
+	server := start(t, func(_ context.Context, request coordinator.Request, emit coordinator.Emit) (coordinator.Answer, error) {
+		if request.API != tesserav1.API_API_CHAT || request.Body["tools"] == nil {
+			t.Errorf("tools were not passed through: %+v", request)
+		}
+		event := []byte(`{"object":"chat.completion","model":"/private/x","choices":[{"message":{"tool_calls":[{"id":"1"}]},"finish_reason":"tool_calls"}]}`)
+		if request.Stream {
+			return coordinator.Answer{}, emit("mac", 1, &tesserav1.Output{Event: event})
+		}
+		return coordinator.Answer{Event: event, Worker: "mac", Attempts: 1}, nil
+	})
+	tools := question + `,"tools":[{"type":"function","function":{"name":"f"}}]`
+	if response, content := post(t, server, tools+`}`); response.StatusCode != 200 || !strings.Contains(content, "tool_calls") || strings.Contains(content, "/private") {
+		t.Fatalf("got %d %s", response.StatusCode, content)
+	}
+	if _, content := post(t, server, tools+`,"stream":true}`); !strings.HasSuffix(content, "data: [DONE]\n\n") || strings.Contains(content, "event:") {
+		t.Fatalf("got %s", content)
+	}
+}
+
+func TestCodingToolErrorsUseItsFormat(t *testing.T) {
+	for cause, want := range map[error]string{
+		coordinator.ErrNoWorker:       "503 overloaded_error",
+		coordinator.ErrQueueFull:      "429 rate_limit_error",
+		coordinator.ErrInvalidRequest: "422 invalid_request_error",
+		coordinator.ErrAttemptFailed:  "502 api_error",
+	} {
+		server := start(t, func(context.Context, coordinator.Request, coordinator.Emit) (coordinator.Answer, error) {
+			return coordinator.Answer{}, cause
+		})
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/v1/messages", strings.NewReader(question+`,"max_tokens":5}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer key")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Type  string `json:"type"`
+			Error struct {
+				Type string `json:"type"`
+			} `json:"error"`
+		}
+		err = json.NewDecoder(response.Body).Decode(&body)
+		response.Body.Close()
+		if got := fmt.Sprint(response.StatusCode, " ", body.Error.Type); err != nil || body.Type != "error" || got != want {
+			t.Errorf("%v: got %q, %v, want %q", cause, got, err, want)
+		}
 	}
 }

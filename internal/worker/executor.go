@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 	"github.com/darved2305/Tessera/internal/engine"
 	"github.com/darved2305/Tessera/internal/prefix"
+	"github.com/darved2305/Tessera/internal/scheduler"
 )
 
 type chatRunner interface {
@@ -30,6 +32,8 @@ type executor struct {
 	runner   chatRunner
 	model    string
 	slots    int
+	profile  *scheduler.Profile
+	window   int
 	draining bool
 	active   map[string]struct{}
 	pending  int
@@ -47,6 +51,46 @@ func (e *executor) use(runner chatRunner, modelSHA256 string, slots int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.runner, e.model, e.slots = runner, modelSHA256, slots
+}
+
+func (e *executor) trust(speeds []*tesserav1.Speed, window int) {
+	var known []scheduler.Speed
+	for _, speed := range speeds {
+		known = append(known, scheduler.Speed{
+			Concurrency:         int(speed.Concurrency),
+			PromptPerSecond:     speed.PromptTokensPerSecond,
+			GenerationPerSecond: speed.GenerationTokensPerSecond,
+		})
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.profile, e.window = scheduler.NewProfile(known), window
+}
+
+func (e *executor) learn(startedWith int, timings engine.Timings) {
+	e.mu.Lock()
+	if e.profile == nil {
+		e.mu.Unlock()
+		return
+	}
+	concurrency := (startedWith + len(e.active) + 1) / 2
+	e.profile.Observe(concurrency, timings.ProcessedPromptTokens, milliseconds(timings.PromptMS),
+		timings.GeneratedTokens, milliseconds(timings.GenerationMS), e.window)
+	speeds := e.speeds()
+	e.mu.Unlock()
+	e.board.update(func(status *tesserav1.WorkerStatus) { status.Speeds = speeds })
+}
+
+func (e *executor) speeds() []*tesserav1.Speed {
+	var speeds []*tesserav1.Speed
+	for _, speed := range e.profile.Measured() {
+		speeds = append(speeds, &tesserav1.Speed{
+			Concurrency:               uint32(speed.Concurrency),
+			PromptTokensPerSecond:     speed.PromptPerSecond,
+			GenerationTokensPerSecond: speed.GenerationPerSecond,
+		})
+	}
+	return speeds
 }
 
 func (e *executor) withdraw() {
@@ -190,13 +234,49 @@ func (e *executor) run(ctx context.Context, client tesserav1.WorkerServiceClient
 	}
 	request := chatRequest(start)
 	request.Reasoning = func(text string) error { return send(&tesserav1.Output{Reasoning: text}) }
-	result, err := runner.Chat(ctx, request, func(text string) error { return send(&tesserav1.Output{Text: text}) })
+	startedWith := len(e.activeAttempts())
+	var result engine.Result
+	if start.Api == tesserav1.API_API_UNSPECIFIED {
+		result, err = runner.Chat(ctx, request, func(text string) error { return send(&tesserav1.Output{Text: text}) })
+	} else {
+		result, err = passThrough(ctx, runner, start, send)
+	}
+	if err == nil {
+		e.learn(startedWith, result.Timings)
+	}
 	release()
 	if err := finish(stream, describeResult(result, err)); err != nil {
 		return err
 	}
 	<-stream.Context().Done()
 	return nil
+}
+
+type relayer interface {
+	Relay(ctx context.Context, request engine.RelayRequest, emit func(engine.RelayEvent) error) (engine.Result, error)
+}
+
+func passThrough(ctx context.Context, runner chatRunner, start *tesserav1.Start, send func(*tesserav1.Output) error) (engine.Result, error) {
+	relay, supported := runner.(relayer)
+	if !supported {
+		return engine.Result{}, &engine.StatusError{Status: http.StatusBadRequest, Message: "this worker does not support this kind of request"}
+	}
+	body, err := prefix.DecodeBody(start.Body)
+	if err != nil {
+		return engine.Result{}, &engine.StatusError{Status: http.StatusBadRequest, Message: err.Error()}
+	}
+	path := map[tesserav1.API]string{
+		tesserav1.API_API_CHAT:         engine.ChatPath,
+		tesserav1.API_API_MESSAGES:     engine.MessagesPath,
+		tesserav1.API_API_COUNT_TOKENS: engine.CountTokensPath,
+	}[start.Api]
+	return relay.Relay(ctx, engine.RelayRequest{Path: path, Body: body}, func(event engine.RelayEvent) error {
+		return send(&tesserav1.Output{Event: event.Data, Visible: event.Visible})
+	})
+}
+
+func milliseconds(value float64) time.Duration {
+	return time.Duration(value * float64(time.Millisecond))
 }
 
 func chatRequest(start *tesserav1.Start) engine.ChatRequest {

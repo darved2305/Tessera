@@ -21,6 +21,58 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type API int32
+
+const (
+	API_API_UNSPECIFIED  API = 0
+	API_API_CHAT         API = 1
+	API_API_MESSAGES     API = 2
+	API_API_COUNT_TOKENS API = 3
+)
+
+// Enum value maps for API.
+var (
+	API_name = map[int32]string{
+		0: "API_UNSPECIFIED",
+		1: "API_CHAT",
+		2: "API_MESSAGES",
+		3: "API_COUNT_TOKENS",
+	}
+	API_value = map[string]int32{
+		"API_UNSPECIFIED":  0,
+		"API_CHAT":         1,
+		"API_MESSAGES":     2,
+		"API_COUNT_TOKENS": 3,
+	}
+)
+
+func (x API) Enum() *API {
+	p := new(API)
+	*p = x
+	return p
+}
+
+func (x API) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (API) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1_tessera_proto_enumTypes[0].Descriptor()
+}
+
+func (API) Type() protoreflect.EnumType {
+	return &file_api_v1_tessera_proto_enumTypes[0]
+}
+
+func (x API) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use API.Descriptor instead.
+func (API) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{0}
+}
+
 type Outcome int32
 
 const (
@@ -60,11 +112,11 @@ func (x Outcome) String() string {
 }
 
 func (Outcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_tessera_proto_enumTypes[0].Descriptor()
+	return file_api_v1_tessera_proto_enumTypes[1].Descriptor()
 }
 
 func (Outcome) Type() protoreflect.EnumType {
-	return &file_api_v1_tessera_proto_enumTypes[0]
+	return &file_api_v1_tessera_proto_enumTypes[1]
 }
 
 func (x Outcome) Number() protoreflect.EnumNumber {
@@ -73,7 +125,7 @@ func (x Outcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Outcome.Descriptor instead.
 func (Outcome) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{0}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{1}
 }
 
 type RuntimeHealth int32
@@ -112,11 +164,11 @@ func (x RuntimeHealth) String() string {
 }
 
 func (RuntimeHealth) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_tessera_proto_enumTypes[1].Descriptor()
+	return file_api_v1_tessera_proto_enumTypes[2].Descriptor()
 }
 
 func (RuntimeHealth) Type() protoreflect.EnumType {
-	return &file_api_v1_tessera_proto_enumTypes[1]
+	return &file_api_v1_tessera_proto_enumTypes[2]
 }
 
 func (x RuntimeHealth) Number() protoreflect.EnumNumber {
@@ -125,7 +177,7 @@ func (x RuntimeHealth) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RuntimeHealth.Descriptor instead.
 func (RuntimeHealth) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{1}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{2}
 }
 
 type SessionState int32
@@ -167,11 +219,11 @@ func (x SessionState) String() string {
 }
 
 func (SessionState) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_tessera_proto_enumTypes[2].Descriptor()
+	return file_api_v1_tessera_proto_enumTypes[3].Descriptor()
 }
 
 func (SessionState) Type() protoreflect.EnumType {
-	return &file_api_v1_tessera_proto_enumTypes[2]
+	return &file_api_v1_tessera_proto_enumTypes[3]
 }
 
 func (x SessionState) Number() protoreflect.EnumNumber {
@@ -180,7 +232,7 @@ func (x SessionState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SessionState.Descriptor instead.
 func (SessionState) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{2}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{3}
 }
 
 type ConnectRequest struct {
@@ -686,6 +738,8 @@ type Start struct {
 	MaxTokens     uint32                 `protobuf:"varint,3,opt,name=max_tokens,json=maxTokens,proto3" json:"max_tokens,omitempty"`
 	Temperature   float64                `protobuf:"fixed64,4,opt,name=temperature,proto3" json:"temperature,omitempty"`
 	DeadlineMs    uint64                 `protobuf:"varint,5,opt,name=deadline_ms,json=deadlineMs,proto3" json:"deadline_ms,omitempty"`
+	Api           API                    `protobuf:"varint,6,opt,name=api,proto3,enum=tessera.v1.API" json:"api,omitempty"`
+	Body          []byte                 `protobuf:"bytes,7,opt,name=body,proto3" json:"body,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -755,6 +809,20 @@ func (x *Start) GetDeadlineMs() uint64 {
 	return 0
 }
 
+func (x *Start) GetApi() API {
+	if x != nil {
+		return x.Api
+	}
+	return API_API_UNSPECIFIED
+}
+
+func (x *Start) GetBody() []byte {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
 type ChatMessage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Role          string                 `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"`
@@ -811,6 +879,8 @@ type Output struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	Reasoning     string                 `protobuf:"bytes,2,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
+	Event         []byte                 `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
+	Visible       bool                   `protobuf:"varint,4,opt,name=visible,proto3" json:"visible,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -857,6 +927,20 @@ func (x *Output) GetReasoning() string {
 		return x.Reasoning
 	}
 	return ""
+}
+
+func (x *Output) GetEvent() []byte {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *Output) GetVisible() bool {
+	if x != nil {
+		return x.Visible
+	}
+	return false
 }
 
 type Finished struct {
@@ -1995,7 +2079,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1d\n" +
 	"\n" +
-	"attempt_id\x18\x02 \x01(\tR\tattemptId\"\xc1\x01\n" +
+	"attempt_id\x18\x02 \x01(\tR\tattemptId\"\xf8\x01\n" +
 	"\x05Start\x12!\n" +
 	"\fmodel_sha256\x18\x01 \x01(\tR\vmodelSha256\x123\n" +
 	"\bmessages\x18\x02 \x03(\v2\x17.tessera.v1.ChatMessageR\bmessages\x12\x1d\n" +
@@ -2003,13 +2087,17 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"max_tokens\x18\x03 \x01(\rR\tmaxTokens\x12 \n" +
 	"\vtemperature\x18\x04 \x01(\x01R\vtemperature\x12\x1f\n" +
 	"\vdeadline_ms\x18\x05 \x01(\x04R\n" +
-	"deadlineMs\";\n" +
+	"deadlineMs\x12!\n" +
+	"\x03api\x18\x06 \x01(\x0e2\x0f.tessera.v1.APIR\x03api\x12\x12\n" +
+	"\x04body\x18\a \x01(\fR\x04body\";\n" +
 	"\vChatMessage\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x18\n" +
-	"\acontent\x18\x02 \x01(\tR\acontent\":\n" +
+	"\acontent\x18\x02 \x01(\tR\acontent\"j\n" +
 	"\x06Output\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x1c\n" +
-	"\treasoning\x18\x02 \x01(\tR\treasoning\"\xba\x02\n" +
+	"\treasoning\x18\x02 \x01(\tR\treasoning\x12\x14\n" +
+	"\x05event\x18\x03 \x01(\fR\x05event\x12\x18\n" +
+	"\avisible\x18\x04 \x01(\bR\avisible\"\xba\x02\n" +
 	"\bFinished\x12-\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x13.tessera.v1.OutcomeR\aoutcome\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\x12#\n" +
@@ -2101,7 +2189,12 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x15last_heartbeat_age_ms\x18\t \x01(\x04R\x12lastHeartbeatAgeMs\x12$\n" +
 	"\x0esession_age_ms\x18\n" +
 	" \x01(\x04R\fsessionAgeMs\x12%\n" +
-	"\x0ereserved_slots\x18\v \x01(\rR\rreservedSlots*x\n" +
+	"\x0ereserved_slots\x18\v \x01(\rR\rreservedSlots*P\n" +
+	"\x03API\x12\x13\n" +
+	"\x0fAPI_UNSPECIFIED\x10\x00\x12\f\n" +
+	"\bAPI_CHAT\x10\x01\x12\x10\n" +
+	"\fAPI_MESSAGES\x10\x02\x12\x14\n" +
+	"\x10API_COUNT_TOKENS\x10\x03*x\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11OUTCOME_COMPLETED\x10\x01\x12\x14\n" +
@@ -2137,76 +2230,78 @@ func file_api_v1_tessera_proto_rawDescGZIP() []byte {
 	return file_api_v1_tessera_proto_rawDescData
 }
 
-var file_api_v1_tessera_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_api_v1_tessera_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
 var file_api_v1_tessera_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_api_v1_tessera_proto_goTypes = []any{
-	(Outcome)(0),                // 0: tessera.v1.Outcome
-	(RuntimeHealth)(0),          // 1: tessera.v1.RuntimeHealth
-	(SessionState)(0),           // 2: tessera.v1.SessionState
-	(*ConnectRequest)(nil),      // 3: tessera.v1.ConnectRequest
-	(*ConnectResponse)(nil),     // 4: tessera.v1.ConnectResponse
-	(*Offer)(nil),               // 5: tessera.v1.Offer
-	(*RunRequest)(nil),          // 6: tessera.v1.RunRequest
-	(*RunResponse)(nil),         // 7: tessera.v1.RunResponse
-	(*Claim)(nil),               // 8: tessera.v1.Claim
-	(*Start)(nil),               // 9: tessera.v1.Start
-	(*ChatMessage)(nil),         // 10: tessera.v1.ChatMessage
-	(*Output)(nil),              // 11: tessera.v1.Output
-	(*Finished)(nil),            // 12: tessera.v1.Finished
-	(*Register)(nil),            // 13: tessera.v1.Register
-	(*Heartbeat)(nil),           // 14: tessera.v1.Heartbeat
-	(*Drain)(nil),               // 15: tessera.v1.Drain
-	(*Leave)(nil),               // 16: tessera.v1.Leave
-	(*Registered)(nil),          // 17: tessera.v1.Registered
-	(*Acknowledged)(nil),        // 18: tessera.v1.Acknowledged
-	(*Hardware)(nil),            // 19: tessera.v1.Hardware
-	(*Gpu)(nil),                 // 20: tessera.v1.Gpu
-	(*Runtime)(nil),             // 21: tessera.v1.Runtime
-	(*WorkerStatus)(nil),        // 22: tessera.v1.WorkerStatus
-	(*Speed)(nil),               // 23: tessera.v1.Speed
-	(*Model)(nil),               // 24: tessera.v1.Model
-	(*ListWorkersRequest)(nil),  // 25: tessera.v1.ListWorkersRequest
-	(*ListWorkersResponse)(nil), // 26: tessera.v1.ListWorkersResponse
-	(*Worker)(nil),              // 27: tessera.v1.Worker
+	(API)(0),                    // 0: tessera.v1.API
+	(Outcome)(0),                // 1: tessera.v1.Outcome
+	(RuntimeHealth)(0),          // 2: tessera.v1.RuntimeHealth
+	(SessionState)(0),           // 3: tessera.v1.SessionState
+	(*ConnectRequest)(nil),      // 4: tessera.v1.ConnectRequest
+	(*ConnectResponse)(nil),     // 5: tessera.v1.ConnectResponse
+	(*Offer)(nil),               // 6: tessera.v1.Offer
+	(*RunRequest)(nil),          // 7: tessera.v1.RunRequest
+	(*RunResponse)(nil),         // 8: tessera.v1.RunResponse
+	(*Claim)(nil),               // 9: tessera.v1.Claim
+	(*Start)(nil),               // 10: tessera.v1.Start
+	(*ChatMessage)(nil),         // 11: tessera.v1.ChatMessage
+	(*Output)(nil),              // 12: tessera.v1.Output
+	(*Finished)(nil),            // 13: tessera.v1.Finished
+	(*Register)(nil),            // 14: tessera.v1.Register
+	(*Heartbeat)(nil),           // 15: tessera.v1.Heartbeat
+	(*Drain)(nil),               // 16: tessera.v1.Drain
+	(*Leave)(nil),               // 17: tessera.v1.Leave
+	(*Registered)(nil),          // 18: tessera.v1.Registered
+	(*Acknowledged)(nil),        // 19: tessera.v1.Acknowledged
+	(*Hardware)(nil),            // 20: tessera.v1.Hardware
+	(*Gpu)(nil),                 // 21: tessera.v1.Gpu
+	(*Runtime)(nil),             // 22: tessera.v1.Runtime
+	(*WorkerStatus)(nil),        // 23: tessera.v1.WorkerStatus
+	(*Speed)(nil),               // 24: tessera.v1.Speed
+	(*Model)(nil),               // 25: tessera.v1.Model
+	(*ListWorkersRequest)(nil),  // 26: tessera.v1.ListWorkersRequest
+	(*ListWorkersResponse)(nil), // 27: tessera.v1.ListWorkersResponse
+	(*Worker)(nil),              // 28: tessera.v1.Worker
 }
 var file_api_v1_tessera_proto_depIdxs = []int32{
-	13, // 0: tessera.v1.ConnectRequest.register:type_name -> tessera.v1.Register
-	14, // 1: tessera.v1.ConnectRequest.heartbeat:type_name -> tessera.v1.Heartbeat
-	15, // 2: tessera.v1.ConnectRequest.drain:type_name -> tessera.v1.Drain
-	16, // 3: tessera.v1.ConnectRequest.leave:type_name -> tessera.v1.Leave
-	17, // 4: tessera.v1.ConnectResponse.registered:type_name -> tessera.v1.Registered
-	18, // 5: tessera.v1.ConnectResponse.acknowledged:type_name -> tessera.v1.Acknowledged
-	5,  // 6: tessera.v1.ConnectResponse.offer:type_name -> tessera.v1.Offer
-	8,  // 7: tessera.v1.RunRequest.claim:type_name -> tessera.v1.Claim
-	11, // 8: tessera.v1.RunRequest.output:type_name -> tessera.v1.Output
-	12, // 9: tessera.v1.RunRequest.finished:type_name -> tessera.v1.Finished
-	9,  // 10: tessera.v1.RunResponse.start:type_name -> tessera.v1.Start
-	10, // 11: tessera.v1.Start.messages:type_name -> tessera.v1.ChatMessage
-	0,  // 12: tessera.v1.Finished.outcome:type_name -> tessera.v1.Outcome
-	19, // 13: tessera.v1.Register.hardware:type_name -> tessera.v1.Hardware
-	21, // 14: tessera.v1.Register.runtime:type_name -> tessera.v1.Runtime
-	22, // 15: tessera.v1.Register.status:type_name -> tessera.v1.WorkerStatus
-	22, // 16: tessera.v1.Heartbeat.status:type_name -> tessera.v1.WorkerStatus
-	20, // 17: tessera.v1.Hardware.gpus:type_name -> tessera.v1.Gpu
-	1,  // 18: tessera.v1.WorkerStatus.health:type_name -> tessera.v1.RuntimeHealth
-	24, // 19: tessera.v1.WorkerStatus.models:type_name -> tessera.v1.Model
-	23, // 20: tessera.v1.WorkerStatus.speeds:type_name -> tessera.v1.Speed
-	27, // 21: tessera.v1.ListWorkersResponse.workers:type_name -> tessera.v1.Worker
-	2,  // 22: tessera.v1.Worker.state:type_name -> tessera.v1.SessionState
-	19, // 23: tessera.v1.Worker.hardware:type_name -> tessera.v1.Hardware
-	21, // 24: tessera.v1.Worker.runtime:type_name -> tessera.v1.Runtime
-	22, // 25: tessera.v1.Worker.status:type_name -> tessera.v1.WorkerStatus
-	3,  // 26: tessera.v1.WorkerService.Connect:input_type -> tessera.v1.ConnectRequest
-	6,  // 27: tessera.v1.WorkerService.Run:input_type -> tessera.v1.RunRequest
-	25, // 28: tessera.v1.ClusterService.ListWorkers:input_type -> tessera.v1.ListWorkersRequest
-	4,  // 29: tessera.v1.WorkerService.Connect:output_type -> tessera.v1.ConnectResponse
-	7,  // 30: tessera.v1.WorkerService.Run:output_type -> tessera.v1.RunResponse
-	26, // 31: tessera.v1.ClusterService.ListWorkers:output_type -> tessera.v1.ListWorkersResponse
-	29, // [29:32] is the sub-list for method output_type
-	26, // [26:29] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	14, // 0: tessera.v1.ConnectRequest.register:type_name -> tessera.v1.Register
+	15, // 1: tessera.v1.ConnectRequest.heartbeat:type_name -> tessera.v1.Heartbeat
+	16, // 2: tessera.v1.ConnectRequest.drain:type_name -> tessera.v1.Drain
+	17, // 3: tessera.v1.ConnectRequest.leave:type_name -> tessera.v1.Leave
+	18, // 4: tessera.v1.ConnectResponse.registered:type_name -> tessera.v1.Registered
+	19, // 5: tessera.v1.ConnectResponse.acknowledged:type_name -> tessera.v1.Acknowledged
+	6,  // 6: tessera.v1.ConnectResponse.offer:type_name -> tessera.v1.Offer
+	9,  // 7: tessera.v1.RunRequest.claim:type_name -> tessera.v1.Claim
+	12, // 8: tessera.v1.RunRequest.output:type_name -> tessera.v1.Output
+	13, // 9: tessera.v1.RunRequest.finished:type_name -> tessera.v1.Finished
+	10, // 10: tessera.v1.RunResponse.start:type_name -> tessera.v1.Start
+	11, // 11: tessera.v1.Start.messages:type_name -> tessera.v1.ChatMessage
+	0,  // 12: tessera.v1.Start.api:type_name -> tessera.v1.API
+	1,  // 13: tessera.v1.Finished.outcome:type_name -> tessera.v1.Outcome
+	20, // 14: tessera.v1.Register.hardware:type_name -> tessera.v1.Hardware
+	22, // 15: tessera.v1.Register.runtime:type_name -> tessera.v1.Runtime
+	23, // 16: tessera.v1.Register.status:type_name -> tessera.v1.WorkerStatus
+	23, // 17: tessera.v1.Heartbeat.status:type_name -> tessera.v1.WorkerStatus
+	21, // 18: tessera.v1.Hardware.gpus:type_name -> tessera.v1.Gpu
+	2,  // 19: tessera.v1.WorkerStatus.health:type_name -> tessera.v1.RuntimeHealth
+	25, // 20: tessera.v1.WorkerStatus.models:type_name -> tessera.v1.Model
+	24, // 21: tessera.v1.WorkerStatus.speeds:type_name -> tessera.v1.Speed
+	28, // 22: tessera.v1.ListWorkersResponse.workers:type_name -> tessera.v1.Worker
+	3,  // 23: tessera.v1.Worker.state:type_name -> tessera.v1.SessionState
+	20, // 24: tessera.v1.Worker.hardware:type_name -> tessera.v1.Hardware
+	22, // 25: tessera.v1.Worker.runtime:type_name -> tessera.v1.Runtime
+	23, // 26: tessera.v1.Worker.status:type_name -> tessera.v1.WorkerStatus
+	4,  // 27: tessera.v1.WorkerService.Connect:input_type -> tessera.v1.ConnectRequest
+	7,  // 28: tessera.v1.WorkerService.Run:input_type -> tessera.v1.RunRequest
+	26, // 29: tessera.v1.ClusterService.ListWorkers:input_type -> tessera.v1.ListWorkersRequest
+	5,  // 30: tessera.v1.WorkerService.Connect:output_type -> tessera.v1.ConnectResponse
+	8,  // 31: tessera.v1.WorkerService.Run:output_type -> tessera.v1.RunResponse
+	27, // 32: tessera.v1.ClusterService.ListWorkers:output_type -> tessera.v1.ListWorkersResponse
+	30, // [30:33] is the sub-list for method output_type
+	27, // [27:30] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_api_v1_tessera_proto_init() }
@@ -2240,7 +2335,7 @@ func file_api_v1_tessera_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1_tessera_proto_rawDesc), len(file_api_v1_tessera_proto_rawDesc)),
-			NumEnums:      3,
+			NumEnums:      4,
 			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   2,

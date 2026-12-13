@@ -76,6 +76,7 @@ func joinCluster(ctx context.Context, args []string, _, stderr io.Writer) error 
 			MaxOutputTokens: cfg.Join.CalibrationTokens,
 			Target:          config.Milliseconds(cfg.Join.CalibrationTargetMS),
 			Timeout:         config.Milliseconds(cfg.Join.CalibrationTimeoutMS),
+			LearningWindow:  cfg.Join.LearningWindow,
 		},
 		Simulation: worker.Simulation{
 			PromptTokensPerSecond:     float64(cfg.Join.SimulatedPromptRate),

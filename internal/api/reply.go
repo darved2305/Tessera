@@ -37,14 +37,14 @@ func newReply(w http.ResponseWriter, control *http.ResponseController, body chat
 	}
 }
 
-func (r *reply) identify(worker string, attempts int) {
-	r.w.Header().Set("Tessera-Worker", worker)
-	r.w.Header().Set("Tessera-Attempts", strconv.Itoa(attempts))
+func identify(w http.ResponseWriter, worker string, attempts int) {
+	w.Header().Set("Tessera-Worker", worker)
+	w.Header().Set("Tessera-Attempts", strconv.Itoa(attempts))
 }
 
 func (r *reply) text(worker string, attempts int, output *tesserav1.Output) error {
 	if !r.started {
-		r.identify(worker, attempts)
+		identify(r.w, worker, attempts)
 		if err := r.begin(); err != nil {
 			return err
 		}
@@ -77,7 +77,7 @@ func (r *reply) finish(answer coordinator.Answer) {
 	}
 	r.control.SetWriteDeadline(time.Now().Add(r.writeTimeout))
 	if !r.stream {
-		r.identify(answer.Worker, answer.Attempts)
+		identify(r.w, answer.Worker, answer.Attempts)
 		message := map[string]any{"role": "assistant", "content": answer.Text}
 		if answer.Reasoning != "" {
 			message["reasoning_content"] = answer.Reasoning
@@ -92,7 +92,7 @@ func (r *reply) finish(answer coordinator.Answer) {
 		return
 	}
 	if !r.started {
-		r.identify(answer.Worker, answer.Attempts)
+		identify(r.w, answer.Worker, answer.Attempts)
 		if r.begin() != nil {
 			return
 		}
@@ -135,11 +135,15 @@ func (r *reply) event(value any) error {
 }
 
 func (r *reply) write(text string) error {
-	if err := r.control.SetWriteDeadline(time.Now().Add(r.writeTimeout)); err != nil {
+	return writeStream(r.w, r.control, r.writeTimeout, text)
+}
+
+func writeStream(w http.ResponseWriter, control *http.ResponseController, timeout time.Duration, text string) error {
+	if err := control.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprint(r.w, text); err != nil {
+	if _, err := fmt.Fprint(w, text); err != nil {
 		return err
 	}
-	return r.control.Flush()
+	return control.Flush()
 }

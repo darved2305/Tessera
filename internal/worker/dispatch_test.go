@@ -402,3 +402,108 @@ func TestRequestWaitsForARestartingWorker(t *testing.T) {
 		}
 	})
 }
+
+type relayRunner struct {
+	scriptedRunner
+	events []engine.RelayEvent
+	pause  time.Duration
+}
+
+func (r *relayRunner) Relay(ctx context.Context, request engine.RelayRequest, emit func(engine.RelayEvent) error) (engine.Result, error) {
+	r.started.Add(1)
+	for _, event := range r.events {
+		if err := emit(event); err != nil {
+			return engine.Result{}, err
+		}
+		if err := pause(ctx, r.pause.Seconds()); err != nil {
+			return engine.Result{}, err
+		}
+	}
+	return engine.Result{FinishReason: "end_turn"}, nil
+}
+
+func TestRelayedRequestRetriesUntilContentIsVisible(t *testing.T) {
+	script := []engine.RelayEvent{{Data: []byte(`{"n":1}`)}, {Data: []byte(`{"n":2}`), Visible: true}, {Data: []byte(`{"n":3}`)}}
+	for name, test := range map[string]struct {
+		lostAfter time.Duration
+		retried   bool
+	}{"before content": {500 * time.Millisecond, true}, "after content": {1500 * time.Millisecond, false}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var wire, failing network
+				c := startCluster(t, &wire)
+				defer c.stop()
+				failing.attach(wire.listener)
+				first := startWorker(t, &failing, "a", "1", running(&relayRunner{events: script, pause: time.Second}, 1))
+				c.expect(t, "a", connected)
+				var received string
+				finished := make(chan error, 1)
+				go func() {
+					_, err := c.coordinator.Generate(t.Context(), coordinator.Request{Model: "model", MaxTokens: 5, Stream: true, API: tesserav1.API_API_MESSAGES, EncodedBody: []byte(`{}`), Body: map[string]any{}},
+						func(_ string, _ int, output *tesserav1.Output) error {
+							received += string(output.Event)
+							return nil
+						})
+					finished <- err
+				}()
+				synctest.Wait()
+				second := startWorker(t, &wire, "b", "1", running(&relayRunner{events: script}, 1))
+				c.expect(t, "b", connected)
+				time.Sleep(test.lostAfter)
+				failing.disconnect()
+				err := <-finished
+				if test.retried && (err != nil || received != `{"n":1}{"n":2}{"n":3}`) {
+					t.Fatalf("got %q, %v", received, err)
+				}
+				if !test.retried && (!errors.Is(err, coordinator.ErrInterrupted) || received != `{"n":1}{"n":2}`) {
+					t.Fatalf("got %q, %v", received, err)
+				}
+				first.leave(t)
+				second.leave(t)
+			})
+		})
+	}
+}
+
+func TestWorkerLearnsItsRealSpeed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var wire network
+		c := startCluster(t, &wire)
+		defer c.stop()
+		w := startWorker(t, &wire, "a", "1", running(Simulation{1000, 50}, 1), func(l *link) {
+			l.work.trust([]*tesserav1.Speed{{Concurrency: 1, PromptTokensPerSecond: 100, GenerationTokensPerSecond: 5}}, 20)
+		})
+		c.expect(t, "a", connected)
+		for range 30 {
+			request := coordinator.Request{Model: "model", MaxTokens: 100, Messages: []*tesserav1.ChatMessage{{Role: "user", Content: strings.Repeat("word ", 500)}}}
+			if _, err := c.coordinator.Generate(t.Context(), request, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		speed := c.expect(t, "a", connected).Status.Speeds[0]
+		if speed.GenerationTokensPerSecond < 45 || speed.PromptTokensPerSecond < 800 {
+			t.Fatalf("after 30 requests the worker still reports %v", speed)
+		}
+		w.leave(t)
+	})
+}
+
+func TestRelayedAnswerWithoutContentIsDelivered(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var wire network
+		c := startCluster(t, &wire)
+		defer c.stop()
+		w := startWorker(t, &wire, "a", "1", running(&relayRunner{events: []engine.RelayEvent{{Data: []byte(`{"start":1}`)}, {Data: []byte(`{"stop":1}`)}}}, 1))
+		c.expect(t, "a", connected)
+		var received string
+		_, err := c.coordinator.Generate(t.Context(), coordinator.Request{Model: "model", MaxTokens: 5, Stream: true, API: tesserav1.API_API_MESSAGES, EncodedBody: []byte(`{}`), Body: map[string]any{}},
+			func(_ string, _ int, output *tesserav1.Output) error {
+				received += string(output.Event)
+				return nil
+			})
+		if err != nil || received != `{"start":1}{"stop":1}` {
+			t.Fatalf("got %q, %v", received, err)
+		}
+		w.leave(t)
+	})
+}

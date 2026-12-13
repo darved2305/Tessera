@@ -73,6 +73,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 			return err
 		}
 		model.TokensPerByte = measured.TokensPerByte
+		work.trust(measured.Speeds, cfg.Calibration.LearningWindow)
 		work.use(cfg.Simulation, model.Sha256, cfg.Engine.Slots)
 		board.update(func(status *tesserav1.WorkerStatus) {
 			status.Health = tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY

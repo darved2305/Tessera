@@ -3,6 +3,7 @@ package memory
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 
 type Engine interface {
 	Chat(ctx context.Context, request engine.ChatRequest, emit func(string) error) (engine.Result, error)
+	Relay(ctx context.Context, request engine.RelayRequest, emit func(engine.RelayEvent) error) (engine.Result, error)
 	SaveSlot(ctx context.Context, slot int, file string) error
 	RestoreSlot(ctx context.Context, slot int, file string) error
 }
@@ -85,21 +87,44 @@ func (m *Memory) Chat(ctx context.Context, request engine.ChatRequest, emit func
 	for _, message := range request.Messages {
 		boundaries = append(boundaries, chain.Add(message.Role, message.Content))
 	}
+	return m.inSlot(ctx, boundaries, func(chosen *int) (engine.Result, prefix.Boundary, error) {
+		request.Slot = chosen
+		var answer strings.Builder
+		result, err := m.engine.Chat(ctx, request, func(text string) error {
+			answer.WriteString(text)
+			return emit(text)
+		})
+		return result, chain.Add("assistant", answer.String()), err
+	})
+}
+
+func (m *Memory) Relay(ctx context.Context, request engine.RelayRequest, emit func(engine.RelayEvent) error) (engine.Result, error) {
+	if request.Path == engine.CountTokensPath {
+		return m.engine.Relay(ctx, request, emit)
+	}
+	boundaries := prefix.OfBody(request.Body)
+	return m.inSlot(ctx, boundaries, func(chosen *int) (engine.Result, prefix.Boundary, error) {
+		request.Slot = chosen
+		result, err := m.engine.Relay(ctx, request, emit)
+		unknown := prefix.Boundary{Key: prefix.Key([]byte(rand.Text())[:prefix.KeyBytes])}
+		if len(boundaries) > 0 {
+			unknown.Bytes = boundaries[len(boundaries)-1].Bytes
+		}
+		return result, unknown, err
+	})
+}
+
+func (m *Memory) inSlot(ctx context.Context, boundaries []prefix.Boundary, generate func(*int) (engine.Result, prefix.Boundary, error)) (engine.Result, error) {
 	chosen, err := m.acquire(ctx, boundaries)
 	if err != nil {
 		return engine.Result{}, err
 	}
-	request.Slot = &chosen
-	var answer strings.Builder
-	result, err := m.engine.Chat(ctx, request, func(text string) error {
-		answer.WriteString(text)
-		return emit(text)
-	})
+	result, reply, err := generate(&chosen)
 	if err != nil {
 		m.release(chosen, nil, result)
 		return result, err
 	}
-	m.release(chosen, append(boundaries, chain.Add("assistant", answer.String())), result)
+	m.release(chosen, append(boundaries, reply), result)
 	return result, nil
 }
 

@@ -296,6 +296,27 @@ func TestRealModelThroughCluster(t *testing.T) {
 			t.Fatalf("stream=%v: got %d %v: %s", stream, response.StatusCode, err, body)
 		}
 	}
+	key, err := os.ReadFile(stateOf(address) + "/api.key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, _ := apiAddresses.Load(address)
+	body := fmt.Sprintf(`{"model":%q,"max_tokens":60,"temperature":0,"stream":true,"tools":[{"name":"get_weather","description":"Get the weather in a city","input_schema":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}],"messages":[{"role":"user","content":[{"type":"text","text":"What is the weather in Paris? Use the tool."}]}]}`, filepath.Base(model))
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+api.(string)+"/v1/messages", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("X-Api-Key", strings.TrimSpace(string(key)))
+	called, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := io.ReadAll(called.Body)
+	called.Body.Close()
+	if text := string(events); err != nil || !strings.Contains(text, `"name":"get_weather"`) || !strings.Contains(text, "event: message_stop") || strings.Contains(text, filepath.Dir(model)) {
+		t.Fatalf("tool call returned %d, %v: %s", called.StatusCode, err, text)
+	}
+
 	tooLong, err := askAPI(t, address, filepath.Base(model), strings.Repeat("word ", 10_000), 16, true)
 	if err != nil {
 		t.Fatal(err)

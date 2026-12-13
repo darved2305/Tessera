@@ -93,8 +93,13 @@ func monitorEngine(ctx context.Context, e *engine.Engine, cfg config.Engine, mod
 			saving, cancel := context.WithTimeout(context.WithoutCancel(ctx), storage.TransferTimeout)
 			defer cancel()
 			remembered.SaveAll(saving)
+			measured.Speeds = board.snapshot().GetSpeeds()
+			if err := calibration.save(measured); err != nil {
+				logger.Warn("save measured speed", "error", err)
+			}
 		}
 	}()
+	work.trust(measured.Speeds, calibration.LearningWindow)
 	work.use(remembered, loaded.Sha256, properties.Slots)
 	board.update(func(status *tesserav1.WorkerStatus) {
 		status.Health = tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY

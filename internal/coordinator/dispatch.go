@@ -45,11 +45,15 @@ type Request struct {
 	MaxTokens   uint32
 	Temperature float64
 	Stream      bool
+	API         tesserav1.API
+	Body        map[string]any
+	EncodedBody []byte
 }
 
 type Answer struct {
 	Text      string
 	Reasoning string
+	Event     []byte
 	Worker    string
 	Attempts  int
 	Finished  *tesserav1.Finished
@@ -74,7 +78,6 @@ type attempt struct {
 	shape         shape
 	work          scheduler.Work
 	expectedReuse int
-	concurrency   int
 	generated     atomic.Int32
 }
 
@@ -214,7 +217,7 @@ func (c *Coordinator) assign() {
 
 func (c *Coordinator) relay(ctx context.Context, current *attempt, request Request, emit func(*tesserav1.Output) error) (Answer, error) {
 	defer c.finishAttempt(current, errCallerDone)
-	start := &tesserav1.Start{Messages: request.Messages, MaxTokens: request.MaxTokens, Temperature: request.Temperature}
+	start := &tesserav1.Start{Messages: request.Messages, MaxTokens: request.MaxTokens, Temperature: request.Temperature, Api: request.API, Body: request.EncodedBody}
 	if deadline, ok := ctx.Deadline(); ok {
 		start.DeadlineMs = uint64(max(time.Until(deadline).Milliseconds(), 1))
 	}
@@ -226,6 +229,8 @@ func (c *Coordinator) relay(ctx context.Context, current *attempt, request Reque
 	defer offer.Stop()
 	var text, reasoning strings.Builder
 	visible := false
+	var event []byte
+	var held []*tesserav1.Output
 	for {
 		message, err := nextEvent(ctx, current)
 		if err != nil && ctx.Err() != nil {
@@ -238,21 +243,36 @@ func (c *Coordinator) relay(ctx context.Context, current *attempt, request Reque
 			if err := outcomeError(finished); err != nil {
 				return Answer{}, attemptError(visible, err)
 			}
-			return Answer{Text: text.String(), Reasoning: reasoning.String(), Finished: finished}, nil
+			for _, output := range held {
+				if err := emit(output); err != nil {
+					return Answer{}, fmt.Errorf("deliver answer: %w", err)
+				}
+			}
+			return Answer{Text: text.String(), Reasoning: reasoning.String(), Event: event, Finished: finished}, nil
 		}
 		output := message.GetOutput()
 		if !request.Stream {
-			if text.Len()+reasoning.Len()+len(output.GetText())+len(output.GetReasoning()) > tesserav1.MaxPromptBytes {
+			if text.Len()+reasoning.Len()+len(output.GetText())+len(output.GetReasoning())+len(output.GetEvent()) > tesserav1.MaxPromptBytes {
 				return Answer{}, errOutputTooLong
+			}
+			if output.GetEvent() != nil {
+				event = output.Event
 			}
 			text.WriteString(output.GetText())
 			reasoning.WriteString(output.GetReasoning())
 			continue
 		}
-		visible = true
-		if err := emit(output); err != nil {
-			return Answer{}, fmt.Errorf("deliver answer: %w", err)
+		held = append(held, output)
+		if !visible && output.GetEvent() != nil && !output.GetVisible() && len(held) < attemptEvents {
+			continue
 		}
+		visible = true
+		for _, output := range held {
+			if err := emit(output); err != nil {
+				return Answer{}, fmt.Errorf("deliver answer: %w", err)
+			}
+		}
+		held = held[:0]
 	}
 }
 
@@ -494,7 +514,6 @@ func (m *membership) offer(now time.Time, policy scheduler.Policy, available can
 		shape:         w.shape,
 		work:          estimate,
 		expectedReuse: chosen.reusableBytes(w.shape),
-		concurrency:   len(chosen.attempts) + 1,
 	}
 	chosen.attempts[reserved.id] = reserved
 	return reserved

@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -76,6 +77,16 @@ func (f *fakeEngine) Chat(ctx context.Context, request engine.ChatRequest, emit 
 	result.Timings.GeneratedTokens = 5
 	result.Timings.PromptPerSecond = 1000
 	return result, nil
+}
+
+func (f *fakeEngine) Relay(ctx context.Context, request engine.RelayRequest, emit func(engine.RelayEvent) error) (engine.Result, error) {
+	encoded, err := json.Marshal(request.Body)
+	if err != nil {
+		return engine.Result{}, err
+	}
+	return f.Chat(ctx, engine.ChatRequest{Slot: request.Slot, Messages: []engine.Message{{Role: "raw", Content: strings.TrimSuffix(string(encoded), "]}")}}}, func(string) error {
+		return emit(engine.RelayEvent{Data: []byte("{}"), Visible: true})
+	})
 }
 
 func (f *fakeEngine) SaveSlot(ctx context.Context, slot int, file string) error {
@@ -443,5 +454,33 @@ func TestKeysSeparateRolesAndMessages(t *testing.T) {
 			t.Errorf("%s and %s share a key", name, other)
 		}
 		seen[last.Key] = name
+	}
+}
+
+func TestCodingToolConversationIsRecognizedWhenMarkersMove(t *testing.T) {
+	m, fake := open(t, 1, settings(t.TempDir()))
+	message := func(text string, marked bool) any {
+		block := map[string]any{"type": "text", "text": text + strings.Repeat(" code", 100)}
+		if marked {
+			block["cache_control"] = map[string]any{"type": "ephemeral"}
+		}
+		return map[string]any{"role": "user", "content": []any{block}}
+	}
+	ask := func(messages ...any) {
+		t.Helper()
+		body := map[string]any{"system": "rules", "tools": []any{map[string]any{"name": "read"}}, "messages": messages}
+		if _, err := m.Relay(t.Context(), engine.RelayRequest{Path: engine.MessagesPath, Body: body}, func(engine.RelayEvent) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask(message("first", true))
+	ask(message("another session", true))
+	ask(message("first", false), map[string]any{"role": "assistant", "content": "done"}, message("second", true))
+	if fake.restores != 1 {
+		t.Fatalf("the returning session was restored %d times", fake.restores)
+	}
+	ask(message("first", false), map[string]any{"role": "assistant", "content": "done"}, message("second", false), map[string]any{"role": "assistant", "content": "ok"}, message("third", true))
+	if fake.restores != 1 || fake.saves > 2 {
+		t.Fatalf("a session that kept its slot caused %d restores and %d saves", fake.restores, fake.saves)
 	}
 }

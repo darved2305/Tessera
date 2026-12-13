@@ -62,6 +62,15 @@ message Start {
   uint32 max_tokens = 3;
   double temperature = 4;
   uint64 deadline_ms = 5;
+  API api = 6;
+  bytes body = 7;
+}
+
+enum API {
+  API_UNSPECIFIED = 0;
+  API_CHAT = 1;
+  API_MESSAGES = 2;
+  API_COUNT_TOKENS = 3;
 }
 
 message ChatMessage {
@@ -72,6 +81,8 @@ message ChatMessage {
 message Output {
   string text = 1;
   string reasoning = 2;
+  bytes event = 3;
+  bool visible = 4;
 }
 
 enum Outcome {

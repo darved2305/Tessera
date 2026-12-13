@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 	"github.com/darved2305/Tessera/internal/coordinator"
+	"github.com/darved2305/Tessera/internal/prefix"
 )
 
 const (
@@ -54,6 +56,8 @@ func (a *API) Handler() http.Handler {
 	})
 	mux.Handle("GET /v1/models", a.authenticated(a.listModels))
 	mux.Handle("POST /v1/chat/completions", a.authenticated(a.complete))
+	mux.Handle("POST /v1/messages", a.authenticated(a.createMessage))
+	mux.Handle("POST /v1/messages/count_tokens", a.authenticated(a.countTokens))
 	return mux
 }
 
@@ -91,7 +95,11 @@ func (a *API) Serve(ctx context.Context, listener net.Listener, shutdownTimeout 
 
 func (a *API) authenticated(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !a.authorize(r.Header.Get("Authorization")) {
+		header := r.Header.Get("Authorization")
+		if key := r.Header.Get("X-Api-Key"); header == "" && key != "" {
+			header = "Bearer " + key
+		}
+		if !a.authorize(header) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeError(w, apiError{status: http.StatusUnauthorized, Type: "authentication_error", Message: "a valid API key is required"})
 			return
@@ -131,27 +139,42 @@ type chatRequest struct {
 
 func (a *API) complete(w http.ResponseWriter, r *http.Request) {
 	control := http.NewResponseController(w)
-	control.SetReadDeadline(time.Now().Add(a.config.WriteTimeout))
-	body, request, err := a.decode(w, r)
+	content, err := a.readBody(w, r, control)
 	if err != nil {
 		writeError(w, toAPIError(err))
 		return
 	}
-	control.SetReadDeadline(time.Time{})
-	timeout, err := a.deadline(r)
+	if fields, err := prefix.DecodeBody(content); err == nil && needsRelay(fields) {
+		a.relayBody(w, r, control, tesserav1.API_API_CHAT, fields)
+		return
+	}
+	body, request, err := a.decode(content)
 	if err != nil {
 		writeError(w, toAPIError(err))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	r, cancel, err := a.limit(r)
+	if err != nil {
+		writeError(w, toAPIError(err))
+		return
+	}
 	defer cancel()
 	reply := newReply(w, control, body, a.config.WriteTimeout)
-	answer, err := a.generator.Generate(ctx, request, reply.text)
+	answer, err := a.generator.Generate(r.Context(), request, reply.text)
 	if err != nil {
 		reply.fail(toAPIError(err))
 		return
 	}
 	reply.finish(answer)
+}
+
+func (a *API) limit(r *http.Request) (*http.Request, context.CancelFunc, error) {
+	timeout, err := a.deadline(r)
+	if err != nil {
+		return r, nil, err
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	return r.WithContext(ctx), cancel, nil
 }
 
 func (a *API) deadline(r *http.Request) (time.Duration, error) {
@@ -166,14 +189,11 @@ func (a *API) deadline(r *http.Request) (time.Duration, error) {
 	return min(time.Duration(min(value, int64(a.config.RequestTimeout/time.Millisecond)))*time.Millisecond, a.config.RequestTimeout), nil
 }
 
-func (a *API) decode(w http.ResponseWriter, r *http.Request) (chatRequest, coordinator.Request, error) {
+func (a *API) decode(content []byte) (chatRequest, coordinator.Request, error) {
 	var body chatRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, tesserav1.MaxPromptBytes))
+	decoder := json.NewDecoder(bytes.NewReader(content))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil {
-		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
-			return body, coordinator.Request{}, err
-		}
 		return body, coordinator.Request{}, invalid("request body: %v", err)
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {

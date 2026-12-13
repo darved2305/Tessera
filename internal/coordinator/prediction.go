@@ -23,6 +23,10 @@ type modelStatistics struct {
 
 func shapeOf(digest string, request Request) shape {
 	s := shape{digest: digest, maxTokens: int(request.MaxTokens)}
+	if request.Body != nil {
+		s.prefixes = prefix.OfBody(request.Body)
+		return s
+	}
 	var chain prefix.Chain
 	for _, message := range request.Messages {
 		s.prefixes = append(s.prefixes, chain.Add(message.Role, message.Content))
@@ -72,7 +76,6 @@ func (m *member) refreshProfile(previous *tesserav1.WorkerStatus) {
 		})
 	}
 	m.profile = scheduler.NewProfile(measured)
-	m.reuse = scheduler.Average{}
 }
 
 func (m *membership) estimate(current *member, s shape) scheduler.Work {
@@ -122,10 +125,6 @@ func (m *membership) learn(current *attempt, finished *tesserav1.Finished) {
 	if owner == nil || owner.session != current.session || finished.GetOutcome() != tesserav1.Outcome_OUTCOME_COMPLETED {
 		return
 	}
-	concurrency := (current.concurrency + len(owner.attempts) + 1) / 2
-	processed := int(finished.PromptTokens) - int(finished.CachedPromptTokens)
-	owner.profile.Observe(concurrency, processed, duration(finished.PromptMs), int(finished.GeneratedTokens), duration(finished.GenerationMs), m.learningWindow)
-
 	statistics := m.statisticsOf(current.shape.digest)
 	if bytes := current.shape.bytes(); bytes > 0 && finished.PromptTokens > 0 {
 		statistics.tokensPerByte.Add(float64(finished.PromptTokens)/float64(bytes), m.learningWindow)
@@ -137,10 +136,6 @@ func (m *membership) learn(current *attempt, finished *tesserav1.Finished) {
 		expected := float64(current.expectedReuse) * m.tokensPerByte(current.shape.digest)
 		owner.reuse.Add(min(float64(finished.CachedPromptTokens)/expected, 1), m.learningWindow)
 	}
-}
-
-func duration(milliseconds float64) time.Duration {
-	return time.Duration(milliseconds * float64(time.Millisecond))
 }
 
 func (m *member) remaining(now time.Time) []time.Duration {

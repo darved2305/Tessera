@@ -34,7 +34,7 @@ func (s Simulation) Chat(ctx context.Context, request engine.ChatRequest, emit f
 		return engine.Result{}, err
 	}
 	result := engine.Result{FinishReason: "length"}
-	result.Timings.PromptMS = milliseconds(time.Since(started))
+	result.Timings.PromptMS = elapsedMS(started)
 	result.Timings.PromptPerSecond = s.PromptTokensPerSecond
 	result.Timings.GenerationPerSecond = s.GenerationTokensPerSecond
 	result.Timings.ProcessedPromptTokens = promptTokens
@@ -53,7 +53,7 @@ func (s Simulation) Chat(ctx context.Context, request engine.ChatRequest, emit f
 		result.Timings.GeneratedTokens++
 	}
 	result.Elapsed = time.Since(started)
-	result.Timings.GenerationMS = milliseconds(result.Elapsed) - result.Timings.PromptMS
+	result.Timings.GenerationMS = elapsedMS(started) - result.Timings.PromptMS
 	return result, nil
 }
 
@@ -68,6 +68,6 @@ func pause(ctx context.Context, seconds float64) error {
 	}
 }
 
-func milliseconds(duration time.Duration) float64 {
-	return float64(duration) / float64(time.Millisecond)
+func elapsedMS(started time.Time) float64 {
+	return float64(time.Since(started)) / float64(time.Millisecond)
 }

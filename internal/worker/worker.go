@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"google.golang.org/grpc"
 
@@ -18,11 +19,18 @@ import (
 	"github.com/darved2305/Tessera/internal/hardware"
 )
 
+type Timing struct {
+	RegistrationTimeout time.Duration
+	DuplicateTimeout    time.Duration
+	Retry               Backoff
+}
+
 type Config struct {
 	Coordinator string
 	ID          string
 	Simulated   bool
 	Engine      config.Engine
+	Timing      Timing
 	DialOptions []grpc.DialOption
 }
 
@@ -56,7 +64,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 			return err
 		}
 		runtime.Go(func() {
-			if err := superviseRuntime(runtimeCtx, cfg.Engine, model, board, logger); err != nil {
+			if err := superviseRuntime(runtimeCtx, cfg.Engine, model, board, cfg.Timing.Retry, logger); err != nil {
 				fail(&runtimeError{err})
 			}
 		})
@@ -69,6 +77,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		register:    register,
 		board:       board,
 		release:     release,
+		timing:      cfg.Timing,
 		logger:      logger,
 	}
 	if err := l.maintain(ctx); err != nil {
@@ -121,7 +130,7 @@ func describe(ctx context.Context, cfg Config) (*tesserav1.Register, error) {
 	if err := cfg.Engine.Validate(); err != nil {
 		return nil, err
 	}
-	runtime, err := engine.Discover(ctx, cfg.Engine.Binary)
+	runtime, err := engine.Discover(ctx, cfg.Engine)
 	if err != nil {
 		return nil, err
 	}

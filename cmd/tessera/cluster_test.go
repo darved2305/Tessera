@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -17,7 +18,15 @@ import (
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 )
 
-var listeningAddress = regexp.MustCompile(`address=(\S+)`)
+var (
+	listeningAddress = regexp.MustCompile(`address=(\S+)`)
+	stateDirectories sync.Map
+)
+
+func stateOf(address string) string {
+	directory, _ := stateDirectories.Load(address)
+	return directory.(string)
+}
 
 type process struct {
 	command *exec.Cmd
@@ -62,12 +71,17 @@ func (p *process) expectExit(t *testing.T, code int) {
 
 func startCoordinator(t *testing.T, address string) (*process, string) {
 	t.Helper()
+	directory := t.TempDir()
+	if known, ok := stateDirectories.Load(address); ok {
+		directory = known.(string)
+	}
 	logs, writer := io.Pipe()
-	p := startProcess(t, writer, "serve", "--listen", address, "--heartbeat-interval-ms", "100", "--lease-timeout-ms", "500")
+	p := startProcess(t, writer, "serve", "--state-dir", directory, "--listen", address, "--heartbeat-interval-ms", "100", "--lease-timeout-ms", "500")
 	lines := bufio.NewScanner(logs)
 	for lines.Scan() {
 		if match := listeningAddress.FindStringSubmatch(lines.Text()); match != nil {
 			go io.Copy(io.Discard, logs)
+			stateDirectories.Store(match[1], directory)
 			return p, match[1]
 		}
 	}
@@ -77,14 +91,14 @@ func startCoordinator(t *testing.T, address string) (*process, string) {
 
 func startSimulatedWorker(t *testing.T, address, id string) *process {
 	t.Helper()
-	return startProcess(t, nil, "join", "--simulate", "--coordinator", address, "--id", id)
+	return startProcess(t, nil, "join", "--simulate", "--coordinator", address, "--token-file", stateOf(address)+"/worker.token", "--id", id)
 }
 
 func awaitWorker(t *testing.T, address, id string, description string, accept func(*tesserav1.Worker) bool) *tesserav1.Worker {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		output, err := tesseraCommand("status", "--json", "--coordinator", address).Output()
+		output, err := tesseraCommand("status", "--json", "--coordinator", address, "--token-file", stateOf(address)+"/admin.token").Output()
 		if err == nil {
 			var cluster tesserav1.ListWorkersResponse
 			if err := protojson.Unmarshal(output, &cluster); err != nil {
@@ -172,7 +186,7 @@ func TestWorkerRestartsCrashedEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	coordinator, address := startCoordinator(t, "127.0.0.1:0")
-	worker := startProcess(t, nil, "join", "--coordinator", address, "--id", "real", "--model", link, "--slots", "2")
+	worker := startProcess(t, nil, "join", "--coordinator", address, "--token-file", stateOf(address)+"/worker.token", "--id", "real", "--model", link, "--slots", "2")
 	ready := func(worker *tesserav1.Worker) bool {
 		return worker != nil && worker.Available && worker.Status.BusySlots != nil
 	}
@@ -209,7 +223,7 @@ func TestJoinReportsUnusableModel(t *testing.T) {
 	if err := os.WriteFile(broken, []byte("not a model"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	output, err := tesseraCommand("join", "--coordinator", address, "--id", "broken", "--model", broken).CombinedOutput()
+	output, err := tesseraCommand("join", "--coordinator", address, "--token-file", stateOf(address)+"/worker.token", "--id", "broken", "--model", broken).CombinedOutput()
 	if err == nil || !strings.Contains(string(output), "failed to load model") {
 		t.Fatalf("got %v: %s", err, output)
 	}
@@ -217,12 +231,31 @@ func TestJoinReportsUnusableModel(t *testing.T) {
 	coordinator.expectExit(t, 0)
 }
 
-func TestServeRequiresConsentBeyondLoopback(t *testing.T) {
-	for _, address := range []string{"0.0.0.0:0", ":0", "[::]:0"} {
-		output, err := tesseraCommand("serve", "--listen", address).CombinedOutput()
-		if err == nil || !strings.Contains(string(output), "--allow-insecure-network") {
-			t.Fatalf("%s: got %v: %s", address, err, output)
-		}
+func TestTokensAreRequiredAndSeparated(t *testing.T) {
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	state := stateOf(address)
+	other, otherAddress := startCoordinator(t, "127.0.0.1:0")
+	foreign := stateOf(otherAddress)
+	for name, test := range map[string]struct {
+		args []string
+		want string
+	}{
+		"status with worker token": {[]string{"status", "--token-file", state + "/worker.token"}, "Unauthenticated"},
+		"join with admin token":    {[]string{"join", "--simulate", "--id", "x", "--token-file", state + "/admin.token"}, "Unauthenticated"},
+		"token of another cluster": {[]string{"status", "--token-file", foreign + "/admin.token"}, "does not match the token"},
+		"key mistaken for a token": {[]string{"status", "--token-file", state + "/coordinator.key"}, "malformed"},
+		"missing token file":       {[]string{"status", "--token-file", state + "/absent"}, "no such file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			output, err := tesseraCommand(append(test.args, "--coordinator", address)...).CombinedOutput()
+			if err == nil || !strings.Contains(string(output), test.want) {
+				t.Fatalf("got %v: %s", err, output)
+			}
+		})
+	}
+	for _, p := range []*process{coordinator, other} {
+		p.signal(t, syscall.SIGTERM)
+		p.expectExit(t, 0)
 	}
 }
 
@@ -241,4 +274,30 @@ func TestPrintWorkersHidesStaleReadings(t *testing.T) {
 	if text := output.String(); strings.Contains(text, "ready") || strings.Contains(text, "8.0 GiB free") || strings.Contains(text, "\x1b") || !strings.Contains(text, "expired") {
 		t.Fatalf("unexpected output:\n%s", text)
 	}
+}
+
+func TestStoppingDuringStartupIsClean(t *testing.T) {
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	directory := t.TempDir()
+	started, engine, model := directory+"/started", directory+"/engine", directory+"/model.gguf"
+	if err := os.WriteFile(engine, []byte("#!/bin/sh\ntouch '"+started+"'\nexec sleep 60\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(model, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	worker := startProcess(t, nil, "join", "--coordinator", address, "--token-file", stateOf(address)+"/worker.token",
+		"--id", "starting", "--engine", engine, "--model", model)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the engine was never started")
+		}
+	}
+	worker.signal(t, syscall.SIGTERM)
+	worker.expectExit(t, 0)
+	coordinator.signal(t, syscall.SIGTERM)
+	coordinator.expectExit(t, 0)
 }

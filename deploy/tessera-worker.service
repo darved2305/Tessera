@@ -1,0 +1,21 @@
+[Unit]
+Description=Tessera worker
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/tessera join --config=/etc/tessera/worker.json --token-file=%d/worker-token --state-dir=%S/tessera-worker --log-format=json
+LoadCredential=worker-token:/etc/tessera/worker.token
+DynamicUser=yes
+StateDirectory=tessera-worker
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

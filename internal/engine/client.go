@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	probeTimeout     = 2 * time.Second
 	maxResponseBytes = 8 << 20
 	maxEventBytes    = 1 << 20
 )
@@ -24,6 +23,7 @@ var ErrIncompleteStream = errors.New("inference stream ended before completion")
 type Client struct {
 	address string
 	key     string
+	timeout time.Duration
 	http    *http.Client
 }
 
@@ -78,10 +78,11 @@ type Result struct {
 	Elapsed          time.Duration
 }
 
-func newClient(address, key string) *Client {
+func newClient(address, key string, timeout time.Duration) *Client {
 	return &Client{
 		address: address,
 		key:     key,
+		timeout: timeout,
 		http: &http.Client{Transport: &http.Transport{
 			MaxIdleConnsPerHost: 64,
 			IdleConnTimeout:     30 * time.Second,
@@ -90,7 +91,7 @@ func newClient(address, key string) *Client {
 }
 
 func (c *Client) Ready(ctx context.Context) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.address+"/health", nil)
 	if err != nil {
@@ -190,7 +191,7 @@ func (c *Client) Complete(ctx context.Context, request CompletionRequest, emit f
 }
 
 func (c *Client) call(ctx context.Context, method, path string, input, output any) error {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	response, err := c.send(ctx, method, path, input)
 	if err != nil {
@@ -284,6 +285,7 @@ func (c *Client) stream(ctx context.Context, path string, input any, decode func
 		}
 		if current.last {
 			result.Elapsed = time.Since(started)
+			io.Copy(io.Discard, io.LimitReader(response.Body, maxEventBytes))
 			return result, nil
 		}
 	}

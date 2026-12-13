@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -20,29 +22,50 @@ type Config struct {
 	Engine    Engine `json:"engine"`
 	Serve     Serve  `json:"serve"`
 	Join      Join   `json:"join"`
+	Status    Status `json:"status"`
 }
 
 type Serve struct {
-	Listen               string `json:"listen"`
-	AllowInsecureNetwork bool   `json:"allow_insecure_network"`
-	HeartbeatIntervalMS  int    `json:"heartbeat_interval_ms"`
-	LeaseTimeoutMS       int    `json:"lease_timeout_ms"`
+	Listen                string `json:"listen"`
+	StateDirectory        string `json:"state_directory"`
+	HeartbeatIntervalMS   int    `json:"heartbeat_interval_ms"`
+	LeaseTimeoutMS        int    `json:"lease_timeout_ms"`
+	RetentionMS           int    `json:"retention_ms"`
+	RegistrationTimeoutMS int    `json:"registration_timeout_ms"`
+	ShutdownTimeoutMS     int    `json:"shutdown_timeout_ms"`
+	MaxWorkers            int    `json:"max_workers"`
 }
 
 type Join struct {
+	Coordinator           string `json:"coordinator"`
+	TokenFile             string `json:"token_file"`
+	WorkerID              string `json:"worker_id"`
+	StateDirectory        string `json:"state_directory"`
+	RegistrationTimeoutMS int    `json:"registration_timeout_ms"`
+	DuplicateTimeoutMS    int    `json:"duplicate_timeout_ms"`
+	RetryBaseMS           int    `json:"retry_base_ms"`
+	RetryMaxMS            int    `json:"retry_max_ms"`
+}
+
+type Status struct {
 	Coordinator string `json:"coordinator"`
-	WorkerID    string `json:"worker_id"`
+	TokenFile   string `json:"token_file"`
+	TimeoutMS   int    `json:"timeout_ms"`
 }
 
 type Engine struct {
-	Binary           string `json:"binary"`
-	Model            string `json:"model"`
-	ModelSHA256      string `json:"model_sha256"`
-	ContextPerSlot   int    `json:"context_per_slot"`
-	Slots            int    `json:"slots"`
-	GPULayers        string `json:"gpu_layers"`
-	StartupTimeoutMS int    `json:"startup_timeout_ms"`
-	StopTimeoutMS    int    `json:"stop_timeout_ms"`
+	Binary            string `json:"binary"`
+	Model             string `json:"model"`
+	ModelSHA256       string `json:"model_sha256"`
+	ContextPerSlot    int    `json:"context_per_slot"`
+	Slots             int    `json:"slots"`
+	GPULayers         string `json:"gpu_layers"`
+	StartupTimeoutMS  int    `json:"startup_timeout_ms"`
+	StopTimeoutMS     int    `json:"stop_timeout_ms"`
+	DiscoverTimeoutMS int    `json:"discover_timeout_ms"`
+	ProbeIntervalMS   int    `json:"probe_interval_ms"`
+	ProbeTimeoutMS    int    `json:"probe_timeout_ms"`
+	MaxFailedProbes   int    `json:"max_failed_probes"`
 }
 
 func Default() Config {
@@ -50,19 +73,34 @@ func Default() Config {
 		LogLevel:  "info",
 		LogFormat: "text",
 		Engine: Engine{
-			Binary:           "llama-server",
-			ContextPerSlot:   4096,
-			Slots:            1,
-			GPULayers:        "all",
-			StartupTimeoutMS: 60_000,
-			StopTimeoutMS:    5_000,
+			Binary:            "llama-server",
+			ContextPerSlot:    4096,
+			Slots:             1,
+			GPULayers:         "all",
+			StartupTimeoutMS:  60_000,
+			StopTimeoutMS:     5_000,
+			DiscoverTimeoutMS: 30_000,
+			ProbeIntervalMS:   1_000,
+			ProbeTimeoutMS:    2_000,
+			MaxFailedProbes:   5,
 		},
 		Serve: Serve{
-			Listen:              DefaultAddress,
-			HeartbeatIntervalMS: 2_000,
-			LeaseTimeoutMS:      6_000,
+			Listen:                DefaultAddress,
+			HeartbeatIntervalMS:   2_000,
+			LeaseTimeoutMS:        6_000,
+			RetentionMS:           600_000,
+			RegistrationTimeoutMS: 5_000,
+			ShutdownTimeoutMS:     5_000,
+			MaxWorkers:            256,
 		},
-		Join: Join{Coordinator: DefaultAddress},
+		Join: Join{
+			Coordinator:           DefaultAddress,
+			RegistrationTimeoutMS: 10_000,
+			DuplicateTimeoutMS:    30_000,
+			RetryBaseMS:           250,
+			RetryMaxMS:            10_000,
+		},
+		Status: Status{Coordinator: DefaultAddress, TimeoutMS: 5_000},
 	}
 }
 
@@ -125,16 +163,46 @@ func (e Engine) Validate() error {
 	if e.Slots < 1 || e.Slots > 64 {
 		return fmt.Errorf("engine slots %d is outside 1 to 64", e.Slots)
 	}
-	if e.StartupTimeoutMS <= 0 || e.StopTimeoutMS <= 0 {
-		return errors.New("engine startup_timeout_ms and stop_timeout_ms must be positive")
+	return positive(map[string]int{
+		"engine startup_timeout_ms":  e.StartupTimeoutMS,
+		"engine stop_timeout_ms":     e.StopTimeoutMS,
+		"engine discover_timeout_ms": e.DiscoverTimeoutMS,
+		"engine probe_interval_ms":   e.ProbeIntervalMS,
+		"engine probe_timeout_ms":    e.ProbeTimeoutMS,
+		"engine max_failed_probes":   e.MaxFailedProbes,
+	})
+}
+
+func (j Join) Validate() error {
+	if err := positive(map[string]int{
+		"join registration_timeout_ms": j.RegistrationTimeoutMS,
+		"join duplicate_timeout_ms":    j.DuplicateTimeoutMS,
+		"join retry_base_ms":           j.RetryBaseMS,
+	}); err != nil {
+		return err
+	}
+	if j.RetryMaxMS < j.RetryBaseMS {
+		return errors.New("join retry_max_ms must be at least retry_base_ms")
 	}
 	return nil
 }
 
-func (e Engine) StartupTimeout() time.Duration {
-	return time.Duration(e.StartupTimeoutMS) * time.Millisecond
+func (s Serve) Validate() error {
+	return positive(map[string]int{
+		"serve registration_timeout_ms": s.RegistrationTimeoutMS,
+		"serve shutdown_timeout_ms":     s.ShutdownTimeoutMS,
+	})
 }
 
-func (e Engine) StopTimeout() time.Duration {
-	return time.Duration(e.StopTimeoutMS) * time.Millisecond
+func positive(settings map[string]int) error {
+	for _, name := range slices.Sorted(maps.Keys(settings)) {
+		if settings[name] <= 0 {
+			return fmt.Errorf("%s must be positive", name)
+		}
+	}
+	return nil
+}
+
+func Milliseconds(value int) time.Duration {
+	return time.Duration(value) * time.Millisecond
 }

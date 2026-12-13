@@ -3,10 +3,13 @@ package engine
 import (
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func respondWith(t *testing.T, status int, body string) *Client {
@@ -16,7 +19,7 @@ func respondWith(t *testing.T, status int, body string) *Client {
 		io.WriteString(w, body)
 	}))
 	t.Cleanup(server.Close)
-	return newClient(server.URL, "key")
+	return newClient(server.URL, "key", time.Second)
 }
 
 func TestChatSeparatesTokensFromChunks(t *testing.T) {
@@ -78,5 +81,31 @@ func TestDeliveryFailureStopsStream(t *testing.T) {
 	result, err := client.Complete(t.Context(), CompletionRequest{}, func(string) error { return closed })
 	if !errors.Is(err, closed) || result.TextChunks != 1 {
 		t.Fatalf("got %v after %d chunks", err, result.TextChunks)
+	}
+}
+
+func TestFinishedStreamsReuseOneConnection(t *testing.T) {
+	var connections atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "data: {\"content\":\"a\",\"stop\":true}\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(5 * time.Millisecond)
+		io.WriteString(w, ": trailing bytes\n\n")
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+	client := newClient(server.URL, "key", time.Second)
+	for range 20 {
+		if _, err := client.Complete(t.Context(), CompletionRequest{}, func(string) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if opened := connections.Load(); opened != 1 {
+		t.Fatalf("20 sequential requests opened %d connections", opened)
 	}
 }

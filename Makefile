@@ -1,7 +1,13 @@
-.PHONY: build check proto
+.PHONY: build check proto release
 
 build:
 	go build -o bin/tessera ./cmd/tessera
+
+release:
+	for target in darwin/arm64 linux/amd64 linux/arm64; do \
+		CGO_ENABLED=0 GOOS=$${target%/*} GOARCH=$${target#*/} go build -trimpath -ldflags="-s -w" \
+			-o "bin/release/tessera-$${target%/*}-$${target#*/}" ./cmd/tessera || exit 1; \
+	done
 
 check:
 	test -z "$$(gofmt -l .)"

@@ -13,6 +13,8 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/health"
+	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 
@@ -20,10 +22,8 @@ import (
 )
 
 const (
-	registrationTimeout = 5 * time.Second
-	shutdownTimeout     = 5 * time.Second
-	streamsPerPeer      = 16
-	outboxMessages      = 8
+	streamsPerPeer = 16
+	outboxMessages = 8
 )
 
 var (
@@ -35,10 +35,12 @@ var (
 )
 
 type Config struct {
-	HeartbeatInterval time.Duration
-	LeaseTimeout      time.Duration
-	Retention         time.Duration
-	MaxWorkers        int
+	HeartbeatInterval   time.Duration
+	LeaseTimeout        time.Duration
+	Retention           time.Duration
+	RegistrationTimeout time.Duration
+	ShutdownTimeout     time.Duration
+	MaxWorkers          int
 }
 
 type Coordinator struct {
@@ -64,6 +66,9 @@ func New(config Config, logger *slog.Logger) (*Coordinator, error) {
 	if config.Retention < config.LeaseTimeout || config.MaxWorkers < 1 {
 		return nil, errors.New("retention must cover the lease timeout and at least one worker must be allowed")
 	}
+	if config.RegistrationTimeout <= 0 || config.ShutdownTimeout <= 0 {
+		return nil, errors.New("registration and shutdown timeouts must be positive")
+	}
 	closing, cancel := context.WithCancelCause(context.Background())
 	return &Coordinator{
 		config:  config,
@@ -74,14 +79,16 @@ func New(config Config, logger *slog.Logger) (*Coordinator, error) {
 	}, nil
 }
 
-func (c *Coordinator) Serve(ctx context.Context, listener net.Listener) error {
-	server := grpc.NewServer(
+func (c *Coordinator) Serve(ctx context.Context, listener net.Listener, options ...grpc.ServerOption) error {
+	server := grpc.NewServer(append([]grpc.ServerOption{
 		grpc.MaxRecvMsgSize(tesserav1.MaxMessageBytes),
 		grpc.MaxConcurrentStreams(streamsPerPeer),
-		grpc.ConnectionTimeout(registrationTimeout),
+		grpc.ConnectionTimeout(c.config.RegistrationTimeout),
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: 30 * time.Second, Timeout: 10 * time.Second}),
 		grpc.WaitForHandlers(true),
-	)
+	}, options...)...)
+	healthServer := health.NewServer()
+	grpc_health_v1.RegisterHealthServer(server, healthServer)
 	tesserav1.RegisterWorkerServiceServer(server, c)
 	tesserav1.RegisterClusterServiceServer(server, c)
 
@@ -90,8 +97,9 @@ func (c *Coordinator) Serve(ctx context.Context, listener net.Listener) error {
 	background.Go(func() { c.expireSessions(sweepCtx) })
 	background.Go(func() {
 		<-sweepCtx.Done()
+		healthServer.Shutdown()
 		c.close(errShuttingDown)
-		deadline := time.AfterFunc(shutdownTimeout, server.Stop)
+		deadline := time.AfterFunc(c.config.ShutdownTimeout, server.Stop)
 		defer deadline.Stop()
 		server.GracefulStop()
 	})
@@ -120,7 +128,7 @@ func (c *Coordinator) Connect(stream grpc.BidiStreamingServer[tesserav1.ConnectR
 	received := make(chan *tesserav1.ConnectRequest)
 	c.streams.Go(func() { receive(ctx, end, stream, received) })
 
-	first, err := awaitRegistration(ctx, received)
+	first, err := awaitRegistration(ctx, received, c.config.RegistrationTimeout)
 	if err != nil {
 		return closingStatus(err)
 	}
@@ -268,13 +276,13 @@ func send(ctx context.Context, end context.CancelCauseFunc, stream grpc.BidiStre
 	}
 }
 
-func awaitRegistration(ctx context.Context, received <-chan *tesserav1.ConnectRequest) (*tesserav1.ConnectRequest, error) {
-	timeout := time.NewTimer(registrationTimeout)
-	defer timeout.Stop()
+func awaitRegistration(ctx context.Context, received <-chan *tesserav1.ConnectRequest, timeout time.Duration) (*tesserav1.ConnectRequest, error) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
 	case request := <-received:
 		return request, nil
-	case <-timeout.C:
+	case <-timer.C:
 		return nil, errRegistrationTimeout
 	case <-ctx.Done():
 		return nil, context.Cause(ctx)

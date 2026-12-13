@@ -16,13 +16,11 @@ import (
 )
 
 const (
-	probeInterval       = time.Second
-	maxFailedProbes     = 5
 	stableRuntimePeriod = time.Minute
 	maxDetailBytes      = 256
 )
 
-func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.Model, board *statusBoard, logger *slog.Logger) error {
+func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.Model, board *statusBoard, retry Backoff, logger *slog.Logger) error {
 	failures := 0
 	for {
 		started := time.Now()
@@ -38,7 +36,7 @@ func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.M
 		}
 		if err == nil {
 			logger.Info("engine ready", "pid", e.PID(), "load", e.LoadDuration().Round(time.Millisecond))
-			err = monitorEngine(ctx, e, model, board)
+			err = monitorEngine(ctx, e, cfg, model, board)
 			e.Stop()
 			if ctx.Err() != nil {
 				return nil
@@ -48,7 +46,7 @@ func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.M
 			failures = 0
 		}
 		failures++
-		delay := retryDelay(failures)
+		delay := retry.delay(failures)
 		logger.Error("engine failed", "error", err, "retry_in", delay.Round(time.Millisecond))
 		board.update(func(status *tesserav1.WorkerStatus) {
 			status.Health = tesserav1.RuntimeHealth_RUNTIME_HEALTH_FAILED
@@ -65,7 +63,7 @@ func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.M
 	}
 }
 
-func monitorEngine(ctx context.Context, e *engine.Engine, model *tesserav1.Model, board *statusBoard) error {
+func monitorEngine(ctx context.Context, e *engine.Engine, cfg config.Engine, model *tesserav1.Model, board *statusBoard) error {
 	properties := e.Properties()
 	loaded := proto.CloneOf(model)
 	loaded.Quantization = properties.Quantization
@@ -76,7 +74,7 @@ func monitorEngine(ctx context.Context, e *engine.Engine, model *tesserav1.Model
 		status.TotalSlots = uint32(properties.Slots)
 		status.Models = []*tesserav1.Model{loaded}
 	})
-	ticker := time.NewTicker(probeInterval)
+	ticker := time.NewTicker(config.Milliseconds(cfg.ProbeIntervalMS))
 	defer ticker.Stop()
 	failed := 0
 	for {
@@ -89,7 +87,7 @@ func monitorEngine(ctx context.Context, e *engine.Engine, model *tesserav1.Model
 		}
 		ready, err := e.Client().Ready(ctx)
 		if err != nil || !ready {
-			if failed++; failed == maxFailedProbes {
+			if failed++; failed == cfg.MaxFailedProbes {
 				return fmt.Errorf("engine failed %d health checks in a row", failed)
 			}
 			continue

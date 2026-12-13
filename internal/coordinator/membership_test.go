@@ -194,7 +194,7 @@ func TestMembershipIsBounded(t *testing.T) {
 }
 
 func TestConcurrentUpdatesKeepOneCurrentSession(t *testing.T) {
-	c, err := New(Config{HeartbeatInterval: time.Second, LeaseTimeout: time.Minute, Retention: time.Minute, MaxWorkers: 10}, discard())
+	c, err := New(Config{HeartbeatInterval: time.Second, LeaseTimeout: time.Minute, Retention: time.Minute, RegistrationTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second, MaxWorkers: 10}, discard())
 	if err != nil {
 		t.Fatal(err)
 	}

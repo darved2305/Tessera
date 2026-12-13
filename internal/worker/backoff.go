@@ -5,15 +5,19 @@ import (
 	"time"
 )
 
-const (
-	baseRetryDelay = 250 * time.Millisecond
-	maxRetryDelay  = 10 * time.Second
-)
+type Backoff struct {
+	Base time.Duration
+	Max  time.Duration
+}
 
-func retryDelay(failures int) time.Duration {
-	ceiling := maxRetryDelay
-	if shift := failures - 1; shift < 6 {
-		ceiling = min(baseRetryDelay<<shift, maxRetryDelay)
+func (b Backoff) delay(failures int) time.Duration {
+	ceiling := b.Base
+	for range failures - 1 {
+		if ceiling >= b.Max/2 {
+			ceiling = b.Max
+			break
+		}
+		ceiling *= 2
 	}
 	return ceiling/2 + rand.N(ceiling/2+1)
 }

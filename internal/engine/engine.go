@@ -55,15 +55,15 @@ func Start(ctx context.Context, cfg config.Engine, logger *slog.Logger) (*Engine
 		return nil, err
 	}
 	key := rand.Text()
-	ctx, cancel := context.WithTimeout(ctx, cfg.StartupTimeout())
+	ctx, cancel := context.WithTimeout(ctx, config.Milliseconds(cfg.StartupTimeoutMS))
 	defer cancel()
 
 	started := time.Now()
-	e, err := launch(binary, serverArguments(cfg, port), key, cfg.StopTimeout(), logger)
+	e, err := launch(binary, serverArguments(cfg, port), key, config.Milliseconds(cfg.StopTimeoutMS), logger)
 	if err != nil {
 		return nil, err
 	}
-	e.client = newClient(fmt.Sprintf("http://127.0.0.1:%d", port), key)
+	e.client = newClient(fmt.Sprintf("http://127.0.0.1:%d", port), key, config.Milliseconds(cfg.ProbeTimeoutMS))
 	if err := e.waitUntilReady(ctx, cfg); err != nil {
 		e.Stop()
 		return nil, fmt.Errorf("start inference engine: %w%s", err, e.logs.suffix())

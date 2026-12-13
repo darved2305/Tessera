@@ -16,7 +16,7 @@ func TestRetryDelayIsBoundedAndJittered(t *testing.T) {
 	} {
 		seen := make(map[time.Duration]bool)
 		for range 200 {
-			delay := retryDelay(failures)
+			delay := testTiming.Retry.delay(failures)
 			if delay < ceiling/2 || delay > ceiling {
 				t.Fatalf("delay %v after %d failures is outside %v to %v", delay, failures, ceiling/2, ceiling)
 			}

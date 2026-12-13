@@ -8,8 +8,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 
+	"github.com/darved2305/Tessera/internal/buildinfo"
 	"github.com/darved2305/Tessera/internal/config"
 	"github.com/darved2305/Tessera/internal/engine"
 )
@@ -24,6 +26,7 @@ Usage:
   tessera serve [flags]             start the coordinator
   tessera join [flags]              add this machine to a cluster
   tessera status [flags]            list the workers in a cluster
+  tessera version                   print the source revision and platform
 
 Run tessera COMMAND --help for the flags of a command.
 `
@@ -37,6 +40,7 @@ var commands = map[string]command{
 	"serve":    serveCluster,
 	"join":     joinCluster,
 	"status":   showStatus,
+	"version":  showVersion,
 }
 
 func main() {
@@ -73,6 +77,11 @@ func execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "tessera: %v\n", err)
 		return 1
 	}
+}
+
+func showVersion(_ context.Context, _ []string, stdout, _ io.Writer) error {
+	_, err := fmt.Fprintf(stdout, "tessera %s %s/%s %s\n", buildinfo.Revision(), runtime.GOOS, runtime.GOARCH, runtime.Version())
+	return err
 }
 
 func newFlags(name string, cfg *config.Config, stderr io.Writer) *flag.FlagSet {

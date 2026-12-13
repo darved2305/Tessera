@@ -19,7 +19,17 @@ import (
 	"github.com/darved2305/Tessera/internal/coordinator"
 )
 
-const lease = 6 * time.Second
+const (
+	lease          = 6 * time.Second
+	duplicateGrace = 30 * time.Second
+	maxRetryDelay  = 10 * time.Second
+)
+
+var testTiming = Timing{
+	RegistrationTimeout: 10 * time.Second,
+	DuplicateTimeout:    duplicateGrace,
+	Retry:               Backoff{Base: 250 * time.Millisecond, Max: maxRetryDelay},
+}
 
 func discard() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
@@ -31,7 +41,7 @@ type cluster struct {
 func startCluster(t *testing.T, wire *network) *cluster {
 	t.Helper()
 	c, err := coordinator.New(coordinator.Config{
-		HeartbeatInterval: 2 * time.Second, LeaseTimeout: lease, Retention: time.Hour, MaxWorkers: 10,
+		HeartbeatInterval: 2 * time.Second, LeaseTimeout: lease, Retention: time.Hour, RegistrationTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second, MaxWorkers: 10,
 	}, discard())
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +108,7 @@ func startWorker(t *testing.T, wire *network, id, instance string) *testWorker {
 		},
 		board:   newStatusBoard(&tesserav1.WorkerStatus{Health: tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY, TotalSlots: 1}),
 		release: func() { w.released.Add(1) },
+		timing:  testTiming,
 		logger:  discard(),
 	}
 	go func() { w.finished <- w.link.maintain(ctx) }()

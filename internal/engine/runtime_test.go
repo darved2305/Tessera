@@ -45,10 +45,11 @@ func TestDiscoverStopsWaitingForHungEngine(t *testing.T) {
 	if err := os.Chmod(binary, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
+	cfg := fakeConfig("")
+	cfg.Binary = binary
+	cfg.DiscoverTimeoutMS = 200
 	started := time.Now()
-	if _, err := Discover(ctx, binary); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := Discover(t.Context(), cfg); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("got %v, want a deadline error", err)
 	}
 	if elapsed := time.Since(started); elapsed > 5*time.Second {

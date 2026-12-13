@@ -29,7 +29,7 @@ type testServer struct {
 
 func serve(t *testing.T) *testServer {
 	t.Helper()
-	c, err := New(Config{HeartbeatInterval: 2 * time.Second, LeaseTimeout: testLease, Retention: testRetention, MaxWorkers: 10}, discard())
+	c, err := New(Config{HeartbeatInterval: 2 * time.Second, LeaseTimeout: testLease, Retention: testRetention, RegistrationTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second, MaxWorkers: 10}, discard())
 	if err != nil {
 		t.Fatal(err)
 	}

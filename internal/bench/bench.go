@@ -8,12 +8,12 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/darved2305/Tessera/internal/buildinfo"
 	"github.com/darved2305/Tessera/internal/config"
 	"github.com/darved2305/Tessera/internal/engine"
 	"github.com/darved2305/Tessera/internal/hardware"
@@ -148,7 +148,7 @@ func describe(ctx context.Context, cfg config.Engine, options Options) (Report, 
 	if err != nil {
 		return Report{}, err
 	}
-	runtime, err := engine.Discover(ctx, cfg.Binary)
+	runtime, err := engine.Discover(ctx, cfg)
 	if err != nil {
 		return Report{}, err
 	}
@@ -162,30 +162,13 @@ func describe(ctx context.Context, cfg config.Engine, options Options) (Report, 
 	}
 	return Report{
 		StartedAt: time.Now().UTC(),
-		Revision:  revision(),
+		Revision:  buildinfo.Revision(),
 		Hardware:  machine,
 		Runtime:   runtime,
 		Model:     Model{File: filepath.Base(cfg.Model), SHA256: digest, Bytes: file.Size()},
 		Engine:    EngineSettings{Slots: cfg.Slots, ContextPerSlot: cfg.ContextPerSlot, GPULayers: cfg.GPULayers},
 		Options:   options,
 	}, nil
-}
-
-func revision() string {
-	build, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "unknown"
-	}
-	commit, modified := "unknown", ""
-	for _, setting := range build.Settings {
-		switch {
-		case setting.Key == "vcs.revision":
-			commit = setting.Value
-		case setting.Key == "vcs.modified" && setting.Value == "true":
-			modified = " with uncommitted changes"
-		}
-	}
-	return commit + modified
 }
 
 func measureColdStart(ctx context.Context, cfg config.Engine, options Options, prompts *promptSource, logger *slog.Logger) (ColdStart, error) {

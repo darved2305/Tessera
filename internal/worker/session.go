@@ -17,11 +17,6 @@ import (
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 )
 
-const (
-	registrationTimeout = 10 * time.Second
-	duplicateGrace      = 30 * time.Second
-)
-
 var (
 	errRegistrationTimeout = errors.New("coordinator did not answer the registration in time")
 	errCoordinatorSilent   = errors.New("coordinator stopped acknowledging heartbeats")
@@ -34,6 +29,7 @@ type link struct {
 	register    *tesserav1.Register
 	board       *statusBoard
 	release     func()
+	timing      Timing
 	logger      *slog.Logger
 }
 
@@ -56,14 +52,14 @@ func (l *link) maintain(ctx context.Context) error {
 			duplicateSince = time.Time{}
 		} else if duplicateSince.IsZero() {
 			duplicateSince = time.Now()
-		} else if time.Since(duplicateSince) > duplicateGrace {
+		} else if time.Since(duplicateSince) > l.timing.DuplicateTimeout {
 			return fmt.Errorf("join coordinator %s: %w", l.address, err)
 		}
-		if time.Since(started) > maxRetryDelay {
+		if time.Since(started) > l.timing.Retry.Max {
 			failures = 0
 		}
 		failures++
-		delay := retryDelay(failures)
+		delay := l.timing.Retry.delay(failures)
 		l.logger.Warn("connection lost", "error", err, "retry_in", delay.Round(time.Millisecond))
 		select {
 		case <-ctx.Done():
@@ -75,7 +71,8 @@ func (l *link) maintain(ctx context.Context) error {
 
 func permanent(err error) bool {
 	switch status.Code(err) {
-	case codes.InvalidArgument, codes.FailedPrecondition, codes.Unimplemented:
+	case codes.InvalidArgument, codes.FailedPrecondition, codes.Unimplemented,
+		codes.Unauthenticated, codes.PermissionDenied:
 		return true
 	default:
 		return false
@@ -97,7 +94,7 @@ func (l *link) connect(ctx context.Context, attempt uint64) error {
 
 	stopAbandoning := context.AfterFunc(ctx, func() { end(ctx.Err()) })
 	defer stopAbandoning()
-	watchdog := time.AfterFunc(registrationTimeout, func() { end(errRegistrationTimeout) })
+	watchdog := time.AfterFunc(l.timing.RegistrationTimeout, func() { end(errRegistrationTimeout) })
 	defer watchdog.Stop()
 
 	s, err := l.join(streamCtx, tesserav1.NewWorkerServiceClient(connection), attempt)

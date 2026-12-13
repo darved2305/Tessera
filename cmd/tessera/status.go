@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -9,33 +10,39 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
+	"github.com/darved2305/Tessera/internal/access"
 	"github.com/darved2305/Tessera/internal/config"
 )
-
-const statusTimeout = 5 * time.Second
 
 func showStatus(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	cfg := config.Default()
 	flags := newFlags("status", &cfg, stderr)
-	flags.StringVar(&cfg.Join.Coordinator, "coordinator", cfg.Join.Coordinator, "coordinator `address`")
+	flags.StringVar(&cfg.Status.Coordinator, "coordinator", cfg.Status.Coordinator, "coordinator `address`")
+	flags.StringVar(&cfg.Status.TokenFile, "token-file", cfg.Status.TokenFile, "admin token `file` from the coordinator")
 	asJSON := flags.Bool("json", false, "print JSON")
 	if err := parseFlags(flags, &cfg, args); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
+	if cfg.Status.TimeoutMS <= 0 {
+		return errors.New("status timeout_ms must be positive")
+	}
+	token, err := findToken(cfg.Status.TokenFile, access.AdminTokenFile)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, config.Milliseconds(cfg.Status.TimeoutMS))
 	defer cancel()
-	connection, err := grpc.NewClient(cfg.Join.Coordinator, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	connection, err := grpc.NewClient(cfg.Status.Coordinator, token.DialOptions()...)
 	if err != nil {
 		return fmt.Errorf("connect to coordinator: %w", err)
 	}
 	defer connection.Close()
 	cluster, err := tesserav1.NewClusterServiceClient(connection).ListWorkers(ctx, &tesserav1.ListWorkersRequest{})
 	if err != nil {
-		return fmt.Errorf("list workers at %s: %w", cfg.Join.Coordinator, err)
+		return fmt.Errorf("list workers at %s: %w", cfg.Status.Coordinator, err)
 	}
 	if *asJSON {
 		encoded, err := protojson.MarshalOptions{Multiline: true, EmitUnpopulated: true}.Marshal(cluster)

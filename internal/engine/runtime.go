@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-)
 
-const discoveryTimeout = 30 * time.Second
+	"github.com/darved2305/Tessera/internal/config"
+)
 
 type Runtime struct {
 	Path    string   `json:"path"`
@@ -34,8 +34,10 @@ var (
 	devicePattern  = regexp.MustCompile(`^\s+(\S+): (.+) \((\d+) MiB, \d+ MiB free\)$`)
 )
 
-func Discover(ctx context.Context, binary string) (Runtime, error) {
-	path, err := exec.LookPath(binary)
+func Discover(ctx context.Context, cfg config.Engine) (Runtime, error) {
+	ctx, cancel := context.WithTimeout(ctx, config.Milliseconds(cfg.DiscoverTimeoutMS))
+	defer cancel()
+	path, err := exec.LookPath(cfg.Binary)
 	if err != nil {
 		return Runtime{}, fmt.Errorf("find inference engine: %w", err)
 	}
@@ -56,8 +58,6 @@ func Discover(ctx context.Context, binary string) (Runtime, error) {
 }
 
 func runtimeOutput(ctx context.Context, path, flag string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
-	defer cancel()
 	command := exec.CommandContext(ctx, path, flag)
 	command.WaitDelay = time.Second
 	command.Env = engineEnvironment(os.Environ(), "")

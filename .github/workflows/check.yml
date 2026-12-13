@@ -1,0 +1,53 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make check
+      - run: make release
+      - name: Install and run the services
+        run: |
+          sudo install -m 0755 bin/release/tessera-linux-amd64 /usr/local/bin/tessera
+          sudo cp deploy/*.service /etc/systemd/system/
+          sudo mkdir -p /etc/tessera
+          sudo systemctl daemon-reload
+          sudo systemctl start tessera-coordinator
+          state=/var/lib/private/tessera-coordinator
+          for _ in $(seq 50); do sudo test -f $state/worker.token && break; sleep 0.2; done
+          sudo cp $state/worker.token /etc/tessera/worker.token
+          echo '{}' | sudo tee /etc/tessera/worker.json
+          sudo mkdir -p /etc/systemd/system/tessera-worker.service.d
+          printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/tessera join --simulate --config=/etc/tessera/worker.json --token-file=%%d/worker-token --state-dir=%%S/tessera-worker\n' \
+            | sudo tee /etc/systemd/system/tessera-worker.service.d/simulate.conf
+          sudo systemctl daemon-reload
+          sudo systemctl start tessera-worker
+          ready() { sudo tessera status --token-file $state/admin.token | tee /dev/stderr | grep -q '1 worker, 1 available'; }
+          for _ in $(seq 50); do ready && break; sleep 0.2; done
+          ready
+          sudo systemctl restart tessera-coordinator
+          for _ in $(seq 100); do ready && break; sleep 0.2; done
+          ready
+          sudo systemctl stop tessera-worker tessera-coordinator
+          test "$(systemctl show -p Result --value tessera-worker)" = success
+          test "$(systemctl show -p Result --value tessera-coordinator)" = success
+      - name: Show service logs
+        if: failure()
+        run: sudo journalctl -u tessera-coordinator -u tessera-worker --no-pager

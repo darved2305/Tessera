@@ -30,7 +30,7 @@ func reportHardware(ctx context.Context, args []string, stdout, stderr io.Writer
 	if report.Info, err = hardware.Detect(ctx); err != nil {
 		return err
 	}
-	runtime, err := engine.Discover(ctx, cfg.Engine.Binary)
+	runtime, err := engine.Discover(ctx, cfg.Engine)
 	if err != nil {
 		report.RuntimeError = err.Error()
 	} else {

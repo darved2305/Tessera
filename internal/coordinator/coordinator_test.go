@@ -2,7 +2,6 @@ package coordinator
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"net"
 	"strings"
@@ -241,23 +240,48 @@ func TestUnregisteredStreamTimesOut(t *testing.T) {
 }
 
 func TestWorkerThatStopsReadingIsDropped(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		server := serve(t)
-		defer server.stop()
-		stream := server.open(t)
-		session := join(t, stream, "run", 1)
-		for sequence := uint64(2); ; sequence++ {
-			if err := stream.Send(heartbeatMessage(session, sequence)); err == io.EOF {
-				break
-			} else if err != nil {
-				t.Fatal(err)
-			}
-			if sequence > 1<<20 {
-				t.Fatal("unread acknowledgements were never bounded")
-			}
-		}
-		expectEnd(t, stream, codes.ResourceExhausted)
-	})
+	for name, settle := range map[string]func(){
+		"burst":  func() {},
+		"steady": synctest.Wait,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				server := serve(t)
+				defer server.stop()
+				ctx, cancel := context.WithCancel(t.Context())
+				stream, err := tesserav1.NewWorkerServiceClient(server.connection).Connect(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				session := join(t, stream, "run", 1)
+				finished := make(chan struct{})
+				go func() {
+					defer close(finished)
+					for sequence := uint64(2); stream.Send(heartbeatMessage(session, sequence)) == nil; sequence++ {
+						settle()
+					}
+				}()
+				defer func() { <-finished }()
+				defer cancel()
+
+				time.Sleep(time.Second)
+				if state := server.state(t); state != tesserav1.SessionState_SESSION_STATE_DISCONNECTED {
+					t.Fatalf("a worker that never reads is %v", state)
+				}
+				released := make(chan struct{})
+				go func() {
+					server.coordinator.streams.Wait()
+					close(released)
+				}()
+				synctest.Wait()
+				select {
+				case <-released:
+				default:
+					t.Fatal("the coordinator still holds goroutines for the dropped worker")
+				}
+			})
+		})
+	}
 }
 
 func TestShutdownEndsSessions(t *testing.T) {

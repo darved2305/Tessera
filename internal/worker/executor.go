@@ -1,0 +1,227 @@
+package worker
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+
+	tesserav1 "github.com/darved2305/Tessera/api/v1"
+	"github.com/darved2305/Tessera/internal/engine"
+)
+
+type chatRunner interface {
+	Chat(ctx context.Context, request engine.ChatRequest, emit func(string) error) (engine.Result, error)
+}
+
+type executor struct {
+	mu       sync.Mutex
+	runner   chatRunner
+	model    string
+	slots    int
+	draining bool
+	active   map[string]struct{}
+	pending  int
+	idle     chan struct{}
+	running  sync.WaitGroup
+	board    *statusBoard
+	logger   *slog.Logger
+}
+
+func newExecutor(board *statusBoard, logger *slog.Logger) *executor {
+	return &executor{active: make(map[string]struct{}), board: board, logger: logger}
+}
+
+func (e *executor) use(runner chatRunner, modelSHA256 string, slots int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.runner, e.model, e.slots = runner, modelSHA256, slots
+}
+
+func (e *executor) withdraw() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.runner, e.model, e.slots = nil, "", 0
+}
+
+func (e *executor) activeAttempts() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Sorted(maps.Keys(e.active))
+}
+
+func (e *executor) drain() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.draining = true
+}
+
+func (e *executor) waitIdle(timeout time.Duration) bool {
+	e.mu.Lock()
+	if e.pending == 0 {
+		e.mu.Unlock()
+		return true
+	}
+	if e.idle == nil {
+		e.idle = make(chan struct{})
+	}
+	idle := e.idle
+	e.mu.Unlock()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-idle:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+func (e *executor) begin(attempt string) (chatRunner, string, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, repeated := e.active[attempt]; repeated || e.draining || e.runner == nil || len(e.active) >= e.slots {
+		return nil, "", false
+	}
+	e.active[attempt] = struct{}{}
+	return e.runner, e.model, true
+}
+
+func (e *executor) end(attempt string) {
+	e.mu.Lock()
+	delete(e.active, attempt)
+	e.mu.Unlock()
+	e.board.notify()
+}
+
+func (e *executor) addPending(change int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.pending += change
+	if e.pending == 0 && e.idle != nil {
+		close(e.idle)
+		e.idle = nil
+	}
+}
+
+func (e *executor) start(ctx context.Context, client tesserav1.WorkerServiceClient, session, attempt string) {
+	e.addPending(1)
+	e.running.Go(func() {
+		defer e.addPending(-1)
+		if err := e.run(ctx, client, session, attempt); err != nil && ctx.Err() == nil {
+			e.logger.Warn("attempt ended early", "attempt", attempt, "error", err)
+		}
+	})
+}
+
+func (e *executor) run(ctx context.Context, client tesserav1.WorkerServiceClient, session, attempt string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	runner, model, accepted := e.begin(attempt)
+	release := sync.OnceFunc(func() {
+		if accepted {
+			e.end(attempt)
+		}
+	})
+	defer release()
+
+	stream, err := client.Run(ctx, grpc.MaxCallRecvMsgSize(tesserav1.MaxStartBytes))
+	if err != nil {
+		return err
+	}
+	if err := stream.Send(&tesserav1.RunRequest{Message: &tesserav1.RunRequest_Claim{
+		Claim: &tesserav1.Claim{SessionId: session, AttemptId: attempt},
+	}}); err != nil {
+		return streamError(stream, err)
+	}
+	if !accepted {
+		return reject(stream, "worker has no free slot")
+	}
+	response, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	start := response.GetStart()
+	if start == nil {
+		return errProtocol
+	}
+	if start.ModelSha256 != model {
+		release()
+		return reject(stream, "worker no longer serves this model")
+	}
+	go func() {
+		stream.Recv()
+		cancel()
+	}()
+
+	if start.DeadlineMs > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, time.Duration(start.DeadlineMs)*time.Millisecond)
+		defer stop()
+	}
+	result, err := runner.Chat(ctx, chatRequest(start), func(text string) error {
+		return stream.Send(&tesserav1.RunRequest{Message: &tesserav1.RunRequest_Output{Output: &tesserav1.Output{Text: text}}})
+	})
+	release()
+	if err := finish(stream, describeResult(result, err)); err != nil {
+		return err
+	}
+	<-stream.Context().Done()
+	return nil
+}
+
+func chatRequest(start *tesserav1.Start) engine.ChatRequest {
+	request := engine.ChatRequest{MaxTokens: int(start.MaxTokens), Temperature: start.Temperature}
+	for _, message := range start.Messages {
+		request.Messages = append(request.Messages, engine.Message{Role: message.Role, Content: message.Content})
+	}
+	return request
+}
+
+func describeResult(result engine.Result, err error) *tesserav1.Finished {
+	if err == nil {
+		timings := result.Timings
+		return &tesserav1.Finished{
+			Outcome:            tesserav1.Outcome_OUTCOME_COMPLETED,
+			FinishReason:       result.FinishReason,
+			PromptTokens:       uint32(timings.CachedPromptTokens + timings.ProcessedPromptTokens),
+			CachedPromptTokens: uint32(timings.CachedPromptTokens),
+			GeneratedTokens:    uint32(timings.GeneratedTokens),
+		}
+	}
+	outcome := tesserav1.Outcome_OUTCOME_FAILED
+	if refused, ok := errors.AsType[*engine.StatusError](err); ok && refused.Status >= 400 && refused.Status < 500 {
+		outcome = tesserav1.Outcome_OUTCOME_INVALID
+	}
+	return &tesserav1.Finished{Outcome: outcome, Detail: shortDetail(err)}
+}
+
+func finish(stream tesserav1.WorkerService_RunClient, result *tesserav1.Finished) error {
+	if err := stream.Send(&tesserav1.RunRequest{Message: &tesserav1.RunRequest_Finished{Finished: result}}); err != nil {
+		return err
+	}
+	return stream.CloseSend()
+}
+
+func reject(stream tesserav1.WorkerService_RunClient, detail string) error {
+	if err := finish(stream, &tesserav1.Finished{Outcome: tesserav1.Outcome_OUTCOME_REJECTED, Detail: detail}); err != nil {
+		return err
+	}
+	if _, err := stream.Recv(); !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
+}
+
+func streamError(stream tesserav1.WorkerService_RunClient, err error) error {
+	if _, received := stream.Recv(); received != nil {
+		return received
+	}
+	return err
+}

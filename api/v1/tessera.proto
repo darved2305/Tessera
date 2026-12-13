@@ -6,6 +6,7 @@ option go_package = "github.com/darved2305/Tessera/api/v1;tesserav1";
 
 service WorkerService {
   rpc Connect(stream ConnectRequest) returns (stream ConnectResponse);
+  rpc Run(stream RunRequest) returns (stream RunResponse);
 }
 
 service ClusterService {
@@ -28,7 +29,65 @@ message ConnectResponse {
   oneof message {
     Registered registered = 2;
     Acknowledged acknowledged = 3;
+    Offer offer = 4;
   }
+}
+
+message Offer {
+  string attempt_id = 1;
+}
+
+message RunRequest {
+  oneof message {
+    Claim claim = 1;
+    Output output = 2;
+    Finished finished = 3;
+  }
+}
+
+message RunResponse {
+  oneof message {
+    Start start = 1;
+  }
+}
+
+message Claim {
+  string session_id = 1;
+  string attempt_id = 2;
+}
+
+message Start {
+  string model_sha256 = 1;
+  repeated ChatMessage messages = 2;
+  uint32 max_tokens = 3;
+  double temperature = 4;
+  uint64 deadline_ms = 5;
+}
+
+message ChatMessage {
+  string role = 1;
+  string content = 2;
+}
+
+message Output {
+  string text = 1;
+}
+
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  OUTCOME_COMPLETED = 1;
+  OUTCOME_REJECTED = 2;
+  OUTCOME_INVALID = 3;
+  OUTCOME_FAILED = 4;
+}
+
+message Finished {
+  Outcome outcome = 1;
+  string detail = 2;
+  string finish_reason = 3;
+  uint32 prompt_tokens = 4;
+  uint32 cached_prompt_tokens = 5;
+  uint32 generated_tokens = 6;
 }
 
 message Register {
@@ -44,6 +103,7 @@ message Register {
 
 message Heartbeat {
   WorkerStatus status = 1;
+  repeated string active_attempts = 2;
 }
 
 message Drain {}
@@ -132,4 +192,5 @@ message Worker {
   WorkerStatus status = 8;
   uint64 last_heartbeat_age_ms = 9;
   uint64 session_age_ms = 10;
+  uint32 reserved_slots = 11;
 }

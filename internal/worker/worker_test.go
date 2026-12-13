@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	tesserav1 "github.com/darved2305/Tessera/api/v1"
 )
 
 func TestRetryDelayIsBoundedAndJittered(t *testing.T) {
@@ -69,5 +71,34 @@ func TestShortDetailKeepsOneBoundedLine(t *testing.T) {
 	}
 	if got := shortDetail(errors.New(strings.Repeat("世", 200))); len(got) > maxDetailBytes || strings.ContainsRune(got, '�') {
 		t.Fatalf("got %d bytes ending in %q", len(got), got[len(got)-3:])
+	}
+}
+
+func TestExecutorEnforcesItsOwnLimits(t *testing.T) {
+	e := newExecutor(newStatusBoard(&tesserav1.WorkerStatus{}), discard())
+	accepts := func(attempt string) bool {
+		_, _, accepted := e.begin(attempt)
+		return accepted
+	}
+	if accepts("before the engine is ready") {
+		t.Fatal("accepted work without an engine")
+	}
+	e.use(Simulation{}, "digest", 2)
+	if !accepts("a") || accepts("a") || !accepts("b") || accepts("c") {
+		t.Fatalf("two slots hold %q", e.activeAttempts())
+	}
+	e.end("a")
+	if !accepts("c") {
+		t.Fatal("a released slot was not reused")
+	}
+	e.end("c")
+	e.withdraw()
+	if accepts("d") {
+		t.Fatal("accepted work after the engine stopped")
+	}
+	e.use(Simulation{}, "digest", 2)
+	e.drain()
+	if accepts("e") {
+		t.Fatal("accepted work while draining")
 	}
 }

@@ -25,9 +25,12 @@ func (b *statusBoard) update(change func(*tesserav1.WorkerStatus)) {
 	change(next)
 	urgent := next.Health != b.current.Health
 	b.current = next
-	if !urgent {
-		return
+	if urgent {
+		b.notify()
 	}
+}
+
+func (b *statusBoard) notify() {
 	select {
 	case b.changed <- struct{}{}:
 	default:

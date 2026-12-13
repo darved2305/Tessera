@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"path/filepath"
 
 	"github.com/darved2305/Tessera/internal/access"
+	"github.com/darved2305/Tessera/internal/api"
 	"github.com/darved2305/Tessera/internal/config"
 	"github.com/darved2305/Tessera/internal/coordinator"
 )
@@ -16,6 +19,9 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 	cfg := config.Default()
 	flags := newFlags("serve", &cfg, stderr)
 	flags.StringVar(&cfg.Serve.Listen, "listen", cfg.Serve.Listen, "`address` for workers and status requests")
+	flags.StringVar(&cfg.Serve.API.Listen, "api-listen", cfg.Serve.API.Listen, "`address` for inference requests")
+	flags.StringVar(&cfg.Serve.API.CertificateFile, "api-certificate", cfg.Serve.API.CertificateFile, "TLS certificate `file` for the API")
+	flags.StringVar(&cfg.Serve.API.KeyFile, "api-certificate-key", cfg.Serve.API.KeyFile, "TLS private key `file` for the API")
 	flags.StringVar(&cfg.Serve.StateDirectory, "state-dir", cfg.Serve.StateDirectory, "`directory` for the coordinator key and tokens")
 	flags.IntVar(&cfg.Serve.HeartbeatIntervalMS, "heartbeat-interval-ms", cfg.Serve.HeartbeatIntervalMS, "time between worker heartbeats")
 	flags.IntVar(&cfg.Serve.LeaseTimeoutMS, "lease-timeout-ms", cfg.Serve.LeaseTimeoutMS, "silence after which a worker session expires")
@@ -37,6 +43,10 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 		RegistrationTimeout: config.Milliseconds(cfg.Serve.RegistrationTimeoutMS),
 		ShutdownTimeout:     config.Milliseconds(cfg.Serve.ShutdownTimeoutMS),
 		MaxWorkers:          cfg.Serve.MaxWorkers,
+		MaxQueue:            cfg.Serve.MaxQueue,
+		MaxAttempts:         cfg.Serve.MaxAttempts,
+		QueueTimeout:        config.Milliseconds(cfg.Serve.QueueTimeoutMS),
+		OfferTimeout:        config.Milliseconds(cfg.Serve.OfferTimeoutMS),
 	}, logger)
 	if err != nil {
 		return err
@@ -54,12 +64,61 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
+	apiListener, err := listenAPI(cfg.Serve.API)
+	if err != nil {
+		return err
+	}
+	defer apiListener.Close()
+	logger.Info("API listening", "api", apiListener.Addr().String(), "api_key_file", filepath.Join(directory, access.APIKeyFile))
 	logger.Info("coordinator listening", "address", listener.Addr().String(),
 		"worker_token_file", filepath.Join(directory, access.WorkerTokenFile),
 		"admin_token_file", filepath.Join(directory, access.AdminTokenFile))
-	if err := c.Serve(ctx, listener, credentials.ServerOptions()...); err != nil {
+	handler := api.New(api.Config{
+		RequestTimeout:  config.Milliseconds(cfg.Serve.API.RequestTimeoutMS),
+		WriteTimeout:    config.Milliseconds(cfg.Serve.API.WriteTimeoutMS),
+		MaxOutputTokens: cfg.Serve.API.MaxOutputTokens,
+	}, c, credentials.AuthorizeAPI, logger)
+	workersCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopWorkers()
+	apiFinished := make(chan error, 1)
+	go func() {
+		defer stopWorkers()
+		apiFinished <- handler.Serve(ctx, apiListener, config.Milliseconds(cfg.Serve.ShutdownTimeoutMS))
+	}()
+	err = c.Serve(workersCtx, listener, credentials.ServerOptions()...)
+	apiListener.Close()
+	if err := errors.Join(err, <-apiFinished); err != nil {
 		return err
 	}
 	logger.Info("coordinator stopped")
 	return nil
+}
+
+func listenAPI(cfg config.API) (net.Listener, error) {
+	address, err := net.ResolveTCPAddr("tcp", cfg.Listen)
+	if err != nil {
+		return nil, fmt.Errorf("resolve API address: %w", err)
+	}
+	encrypted := cfg.CertificateFile != "" || cfg.KeyFile != ""
+	if !encrypted && !address.IP.IsLoopback() {
+		return nil, fmt.Errorf("the API on %s would send prompts unencrypted, pass --api-certificate and --api-certificate-key", cfg.Listen)
+	}
+	var certificate tls.Certificate
+	if encrypted {
+		if certificate, err = tls.LoadX509KeyPair(cfg.CertificateFile, cfg.KeyFile); err != nil {
+			return nil, fmt.Errorf("load API certificate: %w", err)
+		}
+	}
+	listener, err := net.ListenTCP("tcp", address)
+	if err != nil {
+		return nil, fmt.Errorf("listen for API requests: %w", err)
+	}
+	if !encrypted {
+		return listener, nil
+	}
+	return tls.NewListener(listener, &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{certificate},
+		NextProtos:   []string{"http/1.1"},
+	}), nil
 }

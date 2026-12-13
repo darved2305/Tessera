@@ -34,12 +34,14 @@ const (
 	keyFile         = "coordinator.key"
 	WorkerTokenFile = "worker.token"
 	AdminTokenFile  = "admin.token"
+	APIKeyFile      = "api.key"
 )
 
 type Coordinator struct {
 	certificate tls.Certificate
 	worker      Token
 	admin       Token
+	apiKey      string
 }
 
 func LoadOrCreate(directory string) (*Coordinator, error) {
@@ -60,7 +62,15 @@ func LoadOrCreate(directory string) (*Coordinator, error) {
 			return nil, err
 		}
 	}
+	if c.apiKey, err = loadOrCreateAPIKey(filepath.Join(directory, APIKeyFile)); err != nil {
+		return nil, err
+	}
 	return c, nil
+}
+
+func (c *Coordinator) AuthorizeAPI(header string) bool {
+	key, found := strings.CutPrefix(header, bearer)
+	return found && subtle.ConstantTimeCompare([]byte(key), []byte(c.apiKey)) == 1
 }
 
 func (c *Coordinator) ServerOptions() []grpc.ServerOption {
@@ -89,7 +99,7 @@ func (c *Coordinator) authorize(ctx context.Context, method string) error {
 	switch method {
 	case grpc_health_v1.Health_Check_FullMethodName:
 		return nil
-	case tesserav1.WorkerService_Connect_FullMethodName:
+	case tesserav1.WorkerService_Connect_FullMethodName, tesserav1.WorkerService_Run_FullMethodName:
 		required = c.worker
 	case tesserav1.ClusterService_ListWorkers_FullMethodName:
 		required = c.admin
@@ -180,6 +190,22 @@ func loadOrCreateToken(path string, fingerprint [sha256.Size]byte) (Token, error
 		return Token{}, fmt.Errorf("token %s belongs to a different coordinator key, remove it to create a new one", path)
 	}
 	return token, nil
+}
+
+func loadOrCreateAPIKey(path string) (string, error) {
+	content, err := readPrivate(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		key := rand.Text() + rand.Text()
+		return key, writePrivate(path, []byte(key+"\n"))
+	}
+	if err != nil {
+		return "", err
+	}
+	key := strings.TrimSpace(string(content))
+	if !secretPattern.MatchString(key) {
+		return "", fmt.Errorf("API key %s is malformed", path)
+	}
+	return key, nil
 }
 
 func readPrivate(path string) ([]byte, error) {

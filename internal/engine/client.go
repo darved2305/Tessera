@@ -72,6 +72,7 @@ type Timings struct {
 }
 
 type Result struct {
+	FinishReason     string
 	Timings          Timings
 	TextChunks       int
 	FirstVisibleText *time.Duration
@@ -245,6 +246,7 @@ type engineError struct {
 }
 
 type event struct {
+	finish  string
 	text    string
 	timings *Timings
 	last    bool
@@ -269,6 +271,9 @@ func (c *Client) stream(ctx context.Context, path string, input any, decode func
 		current, err := decodeEvent([]byte(strings.TrimSpace(data)), decode)
 		if err != nil {
 			return result, err
+		}
+		if current.finish != "" {
+			result.FinishReason = current.finish
 		}
 		if current.timings != nil {
 			result.Timings = *current.timings
@@ -320,6 +325,7 @@ func decodeChatEvent(data []byte) (event, error) {
 			Delta struct {
 				Content string `json:"content"`
 			} `json:"delta"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Timings *Timings `json:"timings"`
 	}
@@ -329,6 +335,7 @@ func decodeChatEvent(data []byte) (event, error) {
 	decoded := event{timings: body.Timings}
 	if len(body.Choices) > 0 {
 		decoded.text = body.Choices[0].Delta.Content
+		decoded.finish = body.Choices[0].FinishReason
 	}
 	return decoded, nil
 }

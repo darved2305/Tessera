@@ -3,9 +3,12 @@ package main
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -20,7 +23,9 @@ import (
 
 var (
 	listeningAddress = regexp.MustCompile(`address=(\S+)`)
+	apiAddress       = regexp.MustCompile(`api=(\S+)`)
 	stateDirectories sync.Map
+	apiAddresses     sync.Map
 )
 
 func stateOf(address string) string {
@@ -76,12 +81,17 @@ func startCoordinator(t *testing.T, address string) (*process, string) {
 		directory = known.(string)
 	}
 	logs, writer := io.Pipe()
-	p := startProcess(t, writer, "serve", "--state-dir", directory, "--listen", address, "--heartbeat-interval-ms", "100", "--lease-timeout-ms", "500")
+	p := startProcess(t, writer, "serve", "--state-dir", directory, "--listen", address, "--api-listen", "127.0.0.1:0", "--heartbeat-interval-ms", "100", "--lease-timeout-ms", "500")
 	lines := bufio.NewScanner(logs)
+	api := ""
 	for lines.Scan() {
+		if match := apiAddress.FindStringSubmatch(lines.Text()); match != nil {
+			api = match[1]
+		}
 		if match := listeningAddress.FindStringSubmatch(lines.Text()); match != nil {
 			go io.Copy(io.Discard, logs)
 			stateDirectories.Store(match[1], directory)
+			apiAddresses.Store(match[1], api)
 			return p, match[1]
 		}
 	}
@@ -210,6 +220,101 @@ func TestWorkerRestartsCrashedEngine(t *testing.T) {
 	if exec.Command("pgrep", "-f", link).Run() == nil {
 		t.Fatal("an inference process survived the worker")
 	}
+	coordinator.signal(t, syscall.SIGTERM)
+	coordinator.expectExit(t, 0)
+}
+
+func askAPI(t *testing.T, address, model, question string, tokens int, stream bool) (*http.Response, error) {
+	t.Helper()
+	key, err := os.ReadFile(stateOf(address) + "/api.key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, _ := apiAddresses.Load(address)
+	body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":%q}],"max_tokens":%d,"temperature":0,"stream":%v}`, model, question, tokens, stream)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+api.(string)+"/v1/chat/completions", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(key)))
+	return http.DefaultClient.Do(request)
+}
+
+func TestRequestSurvivesWorkerCrash(t *testing.T) {
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	join := func(id, rate string) *process {
+		p := startProcess(t, nil, "join", "--simulate", "--simulated-prompt-rate", rate, "--coordinator", address,
+			"--token-file", stateOf(address)+"/worker.token", "--id", id)
+		awaitWorker(t, address, id, "available", func(worker *tesserav1.Worker) bool { return worker != nil && worker.Available })
+		return p
+	}
+	slow := join("slow", "1")
+	type outcome struct {
+		worker, attempts, body string
+		err                    error
+	}
+	results := make(chan outcome, 1)
+	go func() {
+		response, err := askAPI(t, address, "simulated", "one two three four five six seven eight nine ten", 3, true)
+		if err != nil {
+			results <- outcome{err: err}
+			return
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		results <- outcome{response.Header.Get("Tessera-Worker"), response.Header.Get("Tessera-Attempts"), string(body), err}
+	}()
+	awaitWorker(t, address, "slow", "busy", func(worker *tesserav1.Worker) bool { return worker != nil && worker.ReservedSlots == 1 })
+	fast := join("fast", "1000")
+	slow.signal(t, syscall.SIGKILL)
+	if got := <-results; got.err != nil || got.worker != "fast" || got.attempts != "2" || strings.Count(got.body, "simulated-1 ") != 1 || !strings.Contains(got.body, "[DONE]") {
+		t.Fatalf("unexpected outcome: %+v", got)
+	}
+	fast.signal(t, syscall.SIGTERM)
+	fast.expectExit(t, 0)
+	coordinator.signal(t, syscall.SIGTERM)
+	coordinator.expectExit(t, 0)
+}
+
+func TestRealModelThroughCluster(t *testing.T) {
+	model := os.Getenv("TESSERA_TEST_MODEL")
+	if model == "" {
+		t.Skip("set TESSERA_TEST_MODEL to a GGUF file to run real inference")
+	}
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	worker := startProcess(t, nil, "join", "--coordinator", address, "--token-file", stateOf(address)+"/worker.token", "--id", "real", "--model", model, "--slots", "2")
+	awaitWorker(t, address, "real", "available", func(worker *tesserav1.Worker) bool { return worker != nil && worker.Available })
+	for _, stream := range []bool{false, true} {
+		response, err := askAPI(t, address, filepath.Base(model), "What is the capital of France? Answer in one word.", 16, stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK || !strings.Contains(string(body), "Paris") {
+			t.Fatalf("stream=%v: got %d %v: %s", stream, response.StatusCode, err, body)
+		}
+	}
+	tooLong, err := askAPI(t, address, filepath.Base(model), strings.Repeat("word ", 10_000), 16, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tooLong.Body.Close()
+	if tooLong.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("a prompt beyond the context returned %d", tooLong.StatusCode)
+	}
+
+	abandoned, err := askAPI(t, address, filepath.Base(model), "Count from one to ten thousand in words.", 3000, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	abandoned.Body.Read(make([]byte, 1))
+	abandoned.Body.Close()
+	awaitWorker(t, address, "real", "idle after a closed request", func(worker *tesserav1.Worker) bool {
+		return worker != nil && worker.ReservedSlots == 0 && worker.Status.GetBusySlots() == 0
+	})
+	worker.signal(t, syscall.SIGTERM)
+	worker.expectExit(t, 0)
 	coordinator.signal(t, syscall.SIGTERM)
 	coordinator.expectExit(t, 0)
 }

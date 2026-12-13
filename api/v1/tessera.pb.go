@@ -21,6 +21,61 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type Outcome int32
+
+const (
+	Outcome_OUTCOME_UNSPECIFIED Outcome = 0
+	Outcome_OUTCOME_COMPLETED   Outcome = 1
+	Outcome_OUTCOME_REJECTED    Outcome = 2
+	Outcome_OUTCOME_INVALID     Outcome = 3
+	Outcome_OUTCOME_FAILED      Outcome = 4
+)
+
+// Enum value maps for Outcome.
+var (
+	Outcome_name = map[int32]string{
+		0: "OUTCOME_UNSPECIFIED",
+		1: "OUTCOME_COMPLETED",
+		2: "OUTCOME_REJECTED",
+		3: "OUTCOME_INVALID",
+		4: "OUTCOME_FAILED",
+	}
+	Outcome_value = map[string]int32{
+		"OUTCOME_UNSPECIFIED": 0,
+		"OUTCOME_COMPLETED":   1,
+		"OUTCOME_REJECTED":    2,
+		"OUTCOME_INVALID":     3,
+		"OUTCOME_FAILED":      4,
+	}
+)
+
+func (x Outcome) Enum() *Outcome {
+	p := new(Outcome)
+	*p = x
+	return p
+}
+
+func (x Outcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Outcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1_tessera_proto_enumTypes[0].Descriptor()
+}
+
+func (Outcome) Type() protoreflect.EnumType {
+	return &file_api_v1_tessera_proto_enumTypes[0]
+}
+
+func (x Outcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Outcome.Descriptor instead.
+func (Outcome) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{0}
+}
+
 type RuntimeHealth int32
 
 const (
@@ -57,11 +112,11 @@ func (x RuntimeHealth) String() string {
 }
 
 func (RuntimeHealth) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_tessera_proto_enumTypes[0].Descriptor()
+	return file_api_v1_tessera_proto_enumTypes[1].Descriptor()
 }
 
 func (RuntimeHealth) Type() protoreflect.EnumType {
-	return &file_api_v1_tessera_proto_enumTypes[0]
+	return &file_api_v1_tessera_proto_enumTypes[1]
 }
 
 func (x RuntimeHealth) Number() protoreflect.EnumNumber {
@@ -70,7 +125,7 @@ func (x RuntimeHealth) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RuntimeHealth.Descriptor instead.
 func (RuntimeHealth) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{0}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{1}
 }
 
 type SessionState int32
@@ -112,11 +167,11 @@ func (x SessionState) String() string {
 }
 
 func (SessionState) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_tessera_proto_enumTypes[1].Descriptor()
+	return file_api_v1_tessera_proto_enumTypes[2].Descriptor()
 }
 
 func (SessionState) Type() protoreflect.EnumType {
-	return &file_api_v1_tessera_proto_enumTypes[1]
+	return &file_api_v1_tessera_proto_enumTypes[2]
 }
 
 func (x SessionState) Number() protoreflect.EnumNumber {
@@ -125,7 +180,7 @@ func (x SessionState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SessionState.Descriptor instead.
 func (SessionState) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{1}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{2}
 }
 
 type ConnectRequest struct {
@@ -265,6 +320,7 @@ type ConnectResponse struct {
 	//
 	//	*ConnectResponse_Registered
 	//	*ConnectResponse_Acknowledged
+	//	*ConnectResponse_Offer
 	Message       isConnectResponse_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -332,6 +388,15 @@ func (x *ConnectResponse) GetAcknowledged() *Acknowledged {
 	return nil
 }
 
+func (x *ConnectResponse) GetOffer() *Offer {
+	if x != nil {
+		if x, ok := x.Message.(*ConnectResponse_Offer); ok {
+			return x.Offer
+		}
+	}
+	return nil
+}
+
 type isConnectResponse_Message interface {
 	isConnectResponse_Message()
 }
@@ -344,9 +409,531 @@ type ConnectResponse_Acknowledged struct {
 	Acknowledged *Acknowledged `protobuf:"bytes,3,opt,name=acknowledged,proto3,oneof"`
 }
 
+type ConnectResponse_Offer struct {
+	Offer *Offer `protobuf:"bytes,4,opt,name=offer,proto3,oneof"`
+}
+
 func (*ConnectResponse_Registered) isConnectResponse_Message() {}
 
 func (*ConnectResponse_Acknowledged) isConnectResponse_Message() {}
+
+func (*ConnectResponse_Offer) isConnectResponse_Message() {}
+
+type Offer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AttemptId     string                 `protobuf:"bytes,1,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Offer) Reset() {
+	*x = Offer{}
+	mi := &file_api_v1_tessera_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Offer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Offer) ProtoMessage() {}
+
+func (x *Offer) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_tessera_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Offer.ProtoReflect.Descriptor instead.
+func (*Offer) Descriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Offer) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+type RunRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Message:
+	//
+	//	*RunRequest_Claim
+	//	*RunRequest_Output
+	//	*RunRequest_Finished
+	Message       isRunRequest_Message `protobuf_oneof:"message"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunRequest) Reset() {
+	*x = RunRequest{}
+	mi := &file_api_v1_tessera_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunRequest) ProtoMessage() {}
+
+func (x *RunRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_tessera_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunRequest.ProtoReflect.Descriptor instead.
+func (*RunRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RunRequest) GetMessage() isRunRequest_Message {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *RunRequest) GetClaim() *Claim {
+	if x != nil {
+		if x, ok := x.Message.(*RunRequest_Claim); ok {
+			return x.Claim
+		}
+	}
+	return nil
+}
+
+func (x *RunRequest) GetOutput() *Output {
+	if x != nil {
+		if x, ok := x.Message.(*RunRequest_Output); ok {
+			return x.Output
+		}
+	}
+	return nil
+}
+
+func (x *RunRequest) GetFinished() *Finished {
+	if x != nil {
+		if x, ok := x.Message.(*RunRequest_Finished); ok {
+			return x.Finished
+		}
+	}
+	return nil
+}
+
+type isRunRequest_Message interface {
+	isRunRequest_Message()
+}
+
+type RunRequest_Claim struct {
+	Claim *Claim `protobuf:"bytes,1,opt,name=claim,proto3,oneof"`
+}
+
+type RunRequest_Output struct {
+	Output *Output `protobuf:"bytes,2,opt,name=output,proto3,oneof"`
+}
+
+type RunRequest_Finished struct {
+	Finished *Finished `protobuf:"bytes,3,opt,name=finished,proto3,oneof"`
+}
+
+func (*RunRequest_Claim) isRunRequest_Message() {}
+
+func (*RunRequest_Output) isRunRequest_Message() {}
+
+func (*RunRequest_Finished) isRunRequest_Message() {}
+
+type RunResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Message:
+	//
+	//	*RunResponse_Start
+	Message       isRunResponse_Message `protobuf_oneof:"message"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunResponse) Reset() {
+	*x = RunResponse{}
+	mi := &file_api_v1_tessera_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunResponse) ProtoMessage() {}
+
+func (x *RunResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_tessera_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunResponse.ProtoReflect.Descriptor instead.
+func (*RunResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *RunResponse) GetMessage() isRunResponse_Message {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *RunResponse) GetStart() *Start {
+	if x != nil {
+		if x, ok := x.Message.(*RunResponse_Start); ok {
+			return x.Start
+		}
+	}
+	return nil
+}
+
+type isRunResponse_Message interface {
+	isRunResponse_Message()
+}
+
+type RunResponse_Start struct {
+	Start *Start `protobuf:"bytes,1,opt,name=start,proto3,oneof"`
+}
+
+func (*RunResponse_Start) isRunResponse_Message() {}
+
+type Claim struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	AttemptId     string                 `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Claim) Reset() {
+	*x = Claim{}
+	mi := &file_api_v1_tessera_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Claim) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Claim) ProtoMessage() {}
+
+func (x *Claim) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_tessera_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Claim.ProtoReflect.Descriptor instead.
+func (*Claim) Descriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Claim) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *Claim) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+type Start struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ModelSha256   string                 `protobuf:"bytes,1,opt,name=model_sha256,json=modelSha256,proto3" json:"model_sha256,omitempty"`
+	Messages      []*ChatMessage         `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
+	MaxTokens     uint32                 `protobuf:"varint,3,opt,name=max_tokens,json=maxTokens,proto3" json:"max_tokens,omitempty"`
+	Temperature   float64                `protobuf:"fixed64,4,opt,name=temperature,proto3" json:"temperature,omitempty"`
+	DeadlineMs    uint64                 `protobuf:"varint,5,opt,name=deadline_ms,json=deadlineMs,proto3" json:"deadline_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Start) Reset() {
+	*x = Start{}
+	mi := &file_api_v1_tessera_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Start) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Start) ProtoMessage() {}
+
+func (x *Start) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_tessera_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Start.ProtoReflect.Descriptor instead.
+func (*Start) Descriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Start) GetModelSha256() string {
+	if x != nil {
+		return x.ModelSha256
+	}
+	return ""
+}
+
+func (x *Start) GetMessages() []*ChatMessage {
+	if x != nil {
+		return x.Messages
+	}
+	return nil
+}
+
+func (x *Start) GetMaxTokens() uint32 {
+	if x != nil {
+		return x.MaxTokens
+	}
+	return 0
+}
+
+func (x *Start) GetTemperature() float64 {
+	if x != nil {
+		return x.Temperature
+	}
+	return 0
+}
+
+func (x *Start) GetDeadlineMs() uint64 {
+	if x != nil {
+		return x.DeadlineMs
+	}
+	return 0
+}
+
+type ChatMessage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Role          string                 `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"`
+	Content       string                 `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChatMessage) Reset() {
+	*x = ChatMessage{}
+	mi := &file_api_v1_tessera_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChatMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChatMessage) ProtoMessage() {}
+
+func (x *ChatMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_tessera_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChatMessage.ProtoReflect.Descriptor instead.
+func (*ChatMessage) Descriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ChatMessage) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *ChatMessage) GetContent() string {
+	if x != nil {
+		return x.Content
+	}
+	return ""
+}
+
+type Output struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Output) Reset() {
+	*x = Output{}
+	mi := &file_api_v1_tessera_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Output) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Output) ProtoMessage() {}
+
+func (x *Output) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_tessera_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Output.ProtoReflect.Descriptor instead.
+func (*Output) Descriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *Output) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type Finished struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Outcome            Outcome                `protobuf:"varint,1,opt,name=outcome,proto3,enum=tessera.v1.Outcome" json:"outcome,omitempty"`
+	Detail             string                 `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
+	FinishReason       string                 `protobuf:"bytes,3,opt,name=finish_reason,json=finishReason,proto3" json:"finish_reason,omitempty"`
+	PromptTokens       uint32                 `protobuf:"varint,4,opt,name=prompt_tokens,json=promptTokens,proto3" json:"prompt_tokens,omitempty"`
+	CachedPromptTokens uint32                 `protobuf:"varint,5,opt,name=cached_prompt_tokens,json=cachedPromptTokens,proto3" json:"cached_prompt_tokens,omitempty"`
+	GeneratedTokens    uint32                 `protobuf:"varint,6,opt,name=generated_tokens,json=generatedTokens,proto3" json:"generated_tokens,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *Finished) Reset() {
+	*x = Finished{}
+	mi := &file_api_v1_tessera_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Finished) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Finished) ProtoMessage() {}
+
+func (x *Finished) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_tessera_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Finished.ProtoReflect.Descriptor instead.
+func (*Finished) Descriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *Finished) GetOutcome() Outcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return Outcome_OUTCOME_UNSPECIFIED
+}
+
+func (x *Finished) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+func (x *Finished) GetFinishReason() string {
+	if x != nil {
+		return x.FinishReason
+	}
+	return ""
+}
+
+func (x *Finished) GetPromptTokens() uint32 {
+	if x != nil {
+		return x.PromptTokens
+	}
+	return 0
+}
+
+func (x *Finished) GetCachedPromptTokens() uint32 {
+	if x != nil {
+		return x.CachedPromptTokens
+	}
+	return 0
+}
+
+func (x *Finished) GetGeneratedTokens() uint32 {
+	if x != nil {
+		return x.GeneratedTokens
+	}
+	return 0
+}
 
 type Register struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -364,7 +951,7 @@ type Register struct {
 
 func (x *Register) Reset() {
 	*x = Register{}
-	mi := &file_api_v1_tessera_proto_msgTypes[2]
+	mi := &file_api_v1_tessera_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -376,7 +963,7 @@ func (x *Register) String() string {
 func (*Register) ProtoMessage() {}
 
 func (x *Register) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[2]
+	mi := &file_api_v1_tessera_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -389,7 +976,7 @@ func (x *Register) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Register.ProtoReflect.Descriptor instead.
 func (*Register) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{2}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Register) GetProtocolVersion() uint32 {
@@ -449,15 +1036,16 @@ func (x *Register) GetStatus() *WorkerStatus {
 }
 
 type Heartbeat struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Status        *WorkerStatus          `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Status         *WorkerStatus          `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	ActiveAttempts []string               `protobuf:"bytes,2,rep,name=active_attempts,json=activeAttempts,proto3" json:"active_attempts,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Heartbeat) Reset() {
 	*x = Heartbeat{}
-	mi := &file_api_v1_tessera_proto_msgTypes[3]
+	mi := &file_api_v1_tessera_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -469,7 +1057,7 @@ func (x *Heartbeat) String() string {
 func (*Heartbeat) ProtoMessage() {}
 
 func (x *Heartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[3]
+	mi := &file_api_v1_tessera_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -482,12 +1070,19 @@ func (x *Heartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
 func (*Heartbeat) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{3}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Heartbeat) GetStatus() *WorkerStatus {
 	if x != nil {
 		return x.Status
+	}
+	return nil
+}
+
+func (x *Heartbeat) GetActiveAttempts() []string {
+	if x != nil {
+		return x.ActiveAttempts
 	}
 	return nil
 }
@@ -500,7 +1095,7 @@ type Drain struct {
 
 func (x *Drain) Reset() {
 	*x = Drain{}
-	mi := &file_api_v1_tessera_proto_msgTypes[4]
+	mi := &file_api_v1_tessera_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -512,7 +1107,7 @@ func (x *Drain) String() string {
 func (*Drain) ProtoMessage() {}
 
 func (x *Drain) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[4]
+	mi := &file_api_v1_tessera_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -525,7 +1120,7 @@ func (x *Drain) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Drain.ProtoReflect.Descriptor instead.
 func (*Drain) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{4}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{12}
 }
 
 type Leave struct {
@@ -536,7 +1131,7 @@ type Leave struct {
 
 func (x *Leave) Reset() {
 	*x = Leave{}
-	mi := &file_api_v1_tessera_proto_msgTypes[5]
+	mi := &file_api_v1_tessera_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -548,7 +1143,7 @@ func (x *Leave) String() string {
 func (*Leave) ProtoMessage() {}
 
 func (x *Leave) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[5]
+	mi := &file_api_v1_tessera_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -561,7 +1156,7 @@ func (x *Leave) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Leave.ProtoReflect.Descriptor instead.
 func (*Leave) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{5}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{13}
 }
 
 type Registered struct {
@@ -574,7 +1169,7 @@ type Registered struct {
 
 func (x *Registered) Reset() {
 	*x = Registered{}
-	mi := &file_api_v1_tessera_proto_msgTypes[6]
+	mi := &file_api_v1_tessera_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -586,7 +1181,7 @@ func (x *Registered) String() string {
 func (*Registered) ProtoMessage() {}
 
 func (x *Registered) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[6]
+	mi := &file_api_v1_tessera_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -599,7 +1194,7 @@ func (x *Registered) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Registered.ProtoReflect.Descriptor instead.
 func (*Registered) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{6}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Registered) GetHeartbeatIntervalMs() uint64 {
@@ -625,7 +1220,7 @@ type Acknowledged struct {
 
 func (x *Acknowledged) Reset() {
 	*x = Acknowledged{}
-	mi := &file_api_v1_tessera_proto_msgTypes[7]
+	mi := &file_api_v1_tessera_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -637,7 +1232,7 @@ func (x *Acknowledged) String() string {
 func (*Acknowledged) ProtoMessage() {}
 
 func (x *Acknowledged) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[7]
+	mi := &file_api_v1_tessera_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -650,7 +1245,7 @@ func (x *Acknowledged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Acknowledged.ProtoReflect.Descriptor instead.
 func (*Acknowledged) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{7}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Acknowledged) GetSequence() uint64 {
@@ -677,7 +1272,7 @@ type Hardware struct {
 
 func (x *Hardware) Reset() {
 	*x = Hardware{}
-	mi := &file_api_v1_tessera_proto_msgTypes[8]
+	mi := &file_api_v1_tessera_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -689,7 +1284,7 @@ func (x *Hardware) String() string {
 func (*Hardware) ProtoMessage() {}
 
 func (x *Hardware) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[8]
+	mi := &file_api_v1_tessera_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -702,7 +1297,7 @@ func (x *Hardware) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hardware.ProtoReflect.Descriptor instead.
 func (*Hardware) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{8}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Hardware) GetHostname() string {
@@ -778,7 +1373,7 @@ type Gpu struct {
 
 func (x *Gpu) Reset() {
 	*x = Gpu{}
-	mi := &file_api_v1_tessera_proto_msgTypes[9]
+	mi := &file_api_v1_tessera_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -790,7 +1385,7 @@ func (x *Gpu) String() string {
 func (*Gpu) ProtoMessage() {}
 
 func (x *Gpu) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[9]
+	mi := &file_api_v1_tessera_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -803,7 +1398,7 @@ func (x *Gpu) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Gpu.ProtoReflect.Descriptor instead.
 func (*Gpu) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{9}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Gpu) GetName() string {
@@ -831,7 +1426,7 @@ type Runtime struct {
 
 func (x *Runtime) Reset() {
 	*x = Runtime{}
-	mi := &file_api_v1_tessera_proto_msgTypes[10]
+	mi := &file_api_v1_tessera_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -843,7 +1438,7 @@ func (x *Runtime) String() string {
 func (*Runtime) ProtoMessage() {}
 
 func (x *Runtime) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[10]
+	mi := &file_api_v1_tessera_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -856,7 +1451,7 @@ func (x *Runtime) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Runtime.ProtoReflect.Descriptor instead.
 func (*Runtime) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{10}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Runtime) GetEngine() string {
@@ -895,7 +1490,7 @@ type WorkerStatus struct {
 
 func (x *WorkerStatus) Reset() {
 	*x = WorkerStatus{}
-	mi := &file_api_v1_tessera_proto_msgTypes[11]
+	mi := &file_api_v1_tessera_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -907,7 +1502,7 @@ func (x *WorkerStatus) String() string {
 func (*WorkerStatus) ProtoMessage() {}
 
 func (x *WorkerStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[11]
+	mi := &file_api_v1_tessera_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -920,7 +1515,7 @@ func (x *WorkerStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerStatus.ProtoReflect.Descriptor instead.
 func (*WorkerStatus) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{11}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *WorkerStatus) GetHealth() RuntimeHealth {
@@ -985,7 +1580,7 @@ type Model struct {
 
 func (x *Model) Reset() {
 	*x = Model{}
-	mi := &file_api_v1_tessera_proto_msgTypes[12]
+	mi := &file_api_v1_tessera_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -997,7 +1592,7 @@ func (x *Model) String() string {
 func (*Model) ProtoMessage() {}
 
 func (x *Model) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[12]
+	mi := &file_api_v1_tessera_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1010,7 +1605,7 @@ func (x *Model) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Model.ProtoReflect.Descriptor instead.
 func (*Model) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{12}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Model) GetName() string {
@@ -1056,7 +1651,7 @@ type ListWorkersRequest struct {
 
 func (x *ListWorkersRequest) Reset() {
 	*x = ListWorkersRequest{}
-	mi := &file_api_v1_tessera_proto_msgTypes[13]
+	mi := &file_api_v1_tessera_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1068,7 +1663,7 @@ func (x *ListWorkersRequest) String() string {
 func (*ListWorkersRequest) ProtoMessage() {}
 
 func (x *ListWorkersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[13]
+	mi := &file_api_v1_tessera_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1081,7 +1676,7 @@ func (x *ListWorkersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkersRequest.ProtoReflect.Descriptor instead.
 func (*ListWorkersRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{13}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{21}
 }
 
 type ListWorkersResponse struct {
@@ -1093,7 +1688,7 @@ type ListWorkersResponse struct {
 
 func (x *ListWorkersResponse) Reset() {
 	*x = ListWorkersResponse{}
-	mi := &file_api_v1_tessera_proto_msgTypes[14]
+	mi := &file_api_v1_tessera_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1105,7 +1700,7 @@ func (x *ListWorkersResponse) String() string {
 func (*ListWorkersResponse) ProtoMessage() {}
 
 func (x *ListWorkersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[14]
+	mi := &file_api_v1_tessera_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1118,7 +1713,7 @@ func (x *ListWorkersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkersResponse.ProtoReflect.Descriptor instead.
 func (*ListWorkersResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{14}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ListWorkersResponse) GetWorkers() []*Worker {
@@ -1140,13 +1735,14 @@ type Worker struct {
 	Status             *WorkerStatus          `protobuf:"bytes,8,opt,name=status,proto3" json:"status,omitempty"`
 	LastHeartbeatAgeMs uint64                 `protobuf:"varint,9,opt,name=last_heartbeat_age_ms,json=lastHeartbeatAgeMs,proto3" json:"last_heartbeat_age_ms,omitempty"`
 	SessionAgeMs       uint64                 `protobuf:"varint,10,opt,name=session_age_ms,json=sessionAgeMs,proto3" json:"session_age_ms,omitempty"`
+	ReservedSlots      uint32                 `protobuf:"varint,11,opt,name=reserved_slots,json=reservedSlots,proto3" json:"reserved_slots,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Worker) Reset() {
 	*x = Worker{}
-	mi := &file_api_v1_tessera_proto_msgTypes[15]
+	mi := &file_api_v1_tessera_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1158,7 +1754,7 @@ func (x *Worker) String() string {
 func (*Worker) ProtoMessage() {}
 
 func (x *Worker) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1_tessera_proto_msgTypes[15]
+	mi := &file_api_v1_tessera_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1171,7 +1767,7 @@ func (x *Worker) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Worker.ProtoReflect.Descriptor instead.
 func (*Worker) Descriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{15}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Worker) GetWorkerId() string {
@@ -1244,6 +1840,13 @@ func (x *Worker) GetSessionAgeMs() uint64 {
 	return 0
 }
 
+func (x *Worker) GetReservedSlots() uint32 {
+	if x != nil {
+		return x.ReservedSlots
+	}
+	return 0
+}
+
 var File_api_v1_tessera_proto protoreflect.FileDescriptor
 
 const file_api_v1_tessera_proto_rawDesc = "" +
@@ -1258,15 +1861,53 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\theartbeat\x18\x04 \x01(\v2\x15.tessera.v1.HeartbeatH\x00R\theartbeat\x12)\n" +
 	"\x05drain\x18\x05 \x01(\v2\x11.tessera.v1.DrainH\x00R\x05drain\x12)\n" +
 	"\x05leave\x18\x06 \x01(\v2\x11.tessera.v1.LeaveH\x00R\x05leaveB\t\n" +
-	"\amessage\"\xb5\x01\n" +
+	"\amessage\"\xe0\x01\n" +
 	"\x0fConnectResponse\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x128\n" +
 	"\n" +
 	"registered\x18\x02 \x01(\v2\x16.tessera.v1.RegisteredH\x00R\n" +
 	"registered\x12>\n" +
-	"\facknowledged\x18\x03 \x01(\v2\x18.tessera.v1.AcknowledgedH\x00R\facknowledgedB\t\n" +
-	"\amessage\"\xd3\x02\n" +
+	"\facknowledged\x18\x03 \x01(\v2\x18.tessera.v1.AcknowledgedH\x00R\facknowledged\x12)\n" +
+	"\x05offer\x18\x04 \x01(\v2\x11.tessera.v1.OfferH\x00R\x05offerB\t\n" +
+	"\amessage\"&\n" +
+	"\x05Offer\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x01 \x01(\tR\tattemptId\"\xa4\x01\n" +
+	"\n" +
+	"RunRequest\x12)\n" +
+	"\x05claim\x18\x01 \x01(\v2\x11.tessera.v1.ClaimH\x00R\x05claim\x12,\n" +
+	"\x06output\x18\x02 \x01(\v2\x12.tessera.v1.OutputH\x00R\x06output\x122\n" +
+	"\bfinished\x18\x03 \x01(\v2\x14.tessera.v1.FinishedH\x00R\bfinishedB\t\n" +
+	"\amessage\"C\n" +
+	"\vRunResponse\x12)\n" +
+	"\x05start\x18\x01 \x01(\v2\x11.tessera.v1.StartH\x00R\x05startB\t\n" +
+	"\amessage\"E\n" +
+	"\x05Claim\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x02 \x01(\tR\tattemptId\"\xc1\x01\n" +
+	"\x05Start\x12!\n" +
+	"\fmodel_sha256\x18\x01 \x01(\tR\vmodelSha256\x123\n" +
+	"\bmessages\x18\x02 \x03(\v2\x17.tessera.v1.ChatMessageR\bmessages\x12\x1d\n" +
+	"\n" +
+	"max_tokens\x18\x03 \x01(\rR\tmaxTokens\x12 \n" +
+	"\vtemperature\x18\x04 \x01(\x01R\vtemperature\x12\x1f\n" +
+	"\vdeadline_ms\x18\x05 \x01(\x04R\n" +
+	"deadlineMs\";\n" +
+	"\vChatMessage\x12\x12\n" +
+	"\x04role\x18\x01 \x01(\tR\x04role\x12\x18\n" +
+	"\acontent\x18\x02 \x01(\tR\acontent\"\x1c\n" +
+	"\x06Output\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\"\xf8\x01\n" +
+	"\bFinished\x12-\n" +
+	"\aoutcome\x18\x01 \x01(\x0e2\x13.tessera.v1.OutcomeR\aoutcome\x12\x16\n" +
+	"\x06detail\x18\x02 \x01(\tR\x06detail\x12#\n" +
+	"\rfinish_reason\x18\x03 \x01(\tR\ffinishReason\x12#\n" +
+	"\rprompt_tokens\x18\x04 \x01(\rR\fpromptTokens\x120\n" +
+	"\x14cached_prompt_tokens\x18\x05 \x01(\rR\x12cachedPromptTokens\x12)\n" +
+	"\x10generated_tokens\x18\x06 \x01(\rR\x0fgeneratedTokens\"\xd3\x02\n" +
 	"\bRegister\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12\x1b\n" +
 	"\tworker_id\x18\x02 \x01(\tR\bworkerId\x12\x1f\n" +
@@ -1276,9 +1917,10 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\tsimulated\x18\x05 \x01(\bR\tsimulated\x120\n" +
 	"\bhardware\x18\x06 \x01(\v2\x14.tessera.v1.HardwareR\bhardware\x12-\n" +
 	"\aruntime\x18\a \x01(\v2\x13.tessera.v1.RuntimeR\aruntime\x120\n" +
-	"\x06status\x18\b \x01(\v2\x18.tessera.v1.WorkerStatusR\x06status\"=\n" +
+	"\x06status\x18\b \x01(\v2\x18.tessera.v1.WorkerStatusR\x06status\"f\n" +
 	"\tHeartbeat\x120\n" +
-	"\x06status\x18\x01 \x01(\v2\x18.tessera.v1.WorkerStatusR\x06status\"\a\n" +
+	"\x06status\x18\x01 \x01(\v2\x18.tessera.v1.WorkerStatusR\x06status\x12'\n" +
+	"\x0factive_attempts\x18\x02 \x03(\tR\x0eactiveAttempts\"\a\n" +
 	"\x05Drain\"\a\n" +
 	"\x05Leave\"j\n" +
 	"\n" +
@@ -1327,7 +1969,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x10context_per_slot\x18\x05 \x01(\rR\x0econtextPerSlot\"\x14\n" +
 	"\x12ListWorkersRequest\"C\n" +
 	"\x13ListWorkersResponse\x12,\n" +
-	"\aworkers\x18\x01 \x03(\v2\x12.tessera.v1.WorkerR\aworkers\"\x9c\x03\n" +
+	"\aworkers\x18\x01 \x03(\v2\x12.tessera.v1.WorkerR\aworkers\"\xc3\x03\n" +
 	"\x06Worker\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1d\n" +
 	"\n" +
@@ -1340,7 +1982,14 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x06status\x18\b \x01(\v2\x18.tessera.v1.WorkerStatusR\x06status\x121\n" +
 	"\x15last_heartbeat_age_ms\x18\t \x01(\x04R\x12lastHeartbeatAgeMs\x12$\n" +
 	"\x0esession_age_ms\x18\n" +
-	" \x01(\x04R\fsessionAgeMs*\x81\x01\n" +
+	" \x01(\x04R\fsessionAgeMs\x12%\n" +
+	"\x0ereserved_slots\x18\v \x01(\rR\rreservedSlots*x\n" +
+	"\aOutcome\x12\x17\n" +
+	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11OUTCOME_COMPLETED\x10\x01\x12\x14\n" +
+	"\x10OUTCOME_REJECTED\x10\x02\x12\x13\n" +
+	"\x0fOUTCOME_INVALID\x10\x03\x12\x12\n" +
+	"\x0eOUTCOME_FAILED\x10\x04*\x81\x01\n" +
 	"\rRuntimeHealth\x12\x1e\n" +
 	"\x1aRUNTIME_HEALTH_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17RUNTIME_HEALTH_STARTING\x10\x01\x12\x18\n" +
@@ -1351,9 +2000,10 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x17SESSION_STATE_CONNECTED\x10\x01\x12\x1a\n" +
 	"\x16SESSION_STATE_DRAINING\x10\x02\x12\x1e\n" +
 	"\x1aSESSION_STATE_DISCONNECTED\x10\x03\x12\x19\n" +
-	"\x15SESSION_STATE_EXPIRED\x10\x042W\n" +
+	"\x15SESSION_STATE_EXPIRED\x10\x042\x93\x01\n" +
 	"\rWorkerService\x12F\n" +
-	"\aConnect\x12\x1a.tessera.v1.ConnectRequest\x1a\x1b.tessera.v1.ConnectResponse(\x010\x012`\n" +
+	"\aConnect\x12\x1a.tessera.v1.ConnectRequest\x1a\x1b.tessera.v1.ConnectResponse(\x010\x01\x12:\n" +
+	"\x03Run\x12\x16.tessera.v1.RunRequest\x1a\x17.tessera.v1.RunResponse(\x010\x012`\n" +
 	"\x0eClusterService\x12N\n" +
 	"\vListWorkers\x12\x1e.tessera.v1.ListWorkersRequest\x1a\x1f.tessera.v1.ListWorkersResponseB0Z.github.com/darved2305/Tessera/api/v1;tesserav1b\x06proto3"
 
@@ -1369,56 +2019,74 @@ func file_api_v1_tessera_proto_rawDescGZIP() []byte {
 	return file_api_v1_tessera_proto_rawDescData
 }
 
-var file_api_v1_tessera_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_api_v1_tessera_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_api_v1_tessera_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_api_v1_tessera_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_api_v1_tessera_proto_goTypes = []any{
-	(RuntimeHealth)(0),          // 0: tessera.v1.RuntimeHealth
-	(SessionState)(0),           // 1: tessera.v1.SessionState
-	(*ConnectRequest)(nil),      // 2: tessera.v1.ConnectRequest
-	(*ConnectResponse)(nil),     // 3: tessera.v1.ConnectResponse
-	(*Register)(nil),            // 4: tessera.v1.Register
-	(*Heartbeat)(nil),           // 5: tessera.v1.Heartbeat
-	(*Drain)(nil),               // 6: tessera.v1.Drain
-	(*Leave)(nil),               // 7: tessera.v1.Leave
-	(*Registered)(nil),          // 8: tessera.v1.Registered
-	(*Acknowledged)(nil),        // 9: tessera.v1.Acknowledged
-	(*Hardware)(nil),            // 10: tessera.v1.Hardware
-	(*Gpu)(nil),                 // 11: tessera.v1.Gpu
-	(*Runtime)(nil),             // 12: tessera.v1.Runtime
-	(*WorkerStatus)(nil),        // 13: tessera.v1.WorkerStatus
-	(*Model)(nil),               // 14: tessera.v1.Model
-	(*ListWorkersRequest)(nil),  // 15: tessera.v1.ListWorkersRequest
-	(*ListWorkersResponse)(nil), // 16: tessera.v1.ListWorkersResponse
-	(*Worker)(nil),              // 17: tessera.v1.Worker
+	(Outcome)(0),                // 0: tessera.v1.Outcome
+	(RuntimeHealth)(0),          // 1: tessera.v1.RuntimeHealth
+	(SessionState)(0),           // 2: tessera.v1.SessionState
+	(*ConnectRequest)(nil),      // 3: tessera.v1.ConnectRequest
+	(*ConnectResponse)(nil),     // 4: tessera.v1.ConnectResponse
+	(*Offer)(nil),               // 5: tessera.v1.Offer
+	(*RunRequest)(nil),          // 6: tessera.v1.RunRequest
+	(*RunResponse)(nil),         // 7: tessera.v1.RunResponse
+	(*Claim)(nil),               // 8: tessera.v1.Claim
+	(*Start)(nil),               // 9: tessera.v1.Start
+	(*ChatMessage)(nil),         // 10: tessera.v1.ChatMessage
+	(*Output)(nil),              // 11: tessera.v1.Output
+	(*Finished)(nil),            // 12: tessera.v1.Finished
+	(*Register)(nil),            // 13: tessera.v1.Register
+	(*Heartbeat)(nil),           // 14: tessera.v1.Heartbeat
+	(*Drain)(nil),               // 15: tessera.v1.Drain
+	(*Leave)(nil),               // 16: tessera.v1.Leave
+	(*Registered)(nil),          // 17: tessera.v1.Registered
+	(*Acknowledged)(nil),        // 18: tessera.v1.Acknowledged
+	(*Hardware)(nil),            // 19: tessera.v1.Hardware
+	(*Gpu)(nil),                 // 20: tessera.v1.Gpu
+	(*Runtime)(nil),             // 21: tessera.v1.Runtime
+	(*WorkerStatus)(nil),        // 22: tessera.v1.WorkerStatus
+	(*Model)(nil),               // 23: tessera.v1.Model
+	(*ListWorkersRequest)(nil),  // 24: tessera.v1.ListWorkersRequest
+	(*ListWorkersResponse)(nil), // 25: tessera.v1.ListWorkersResponse
+	(*Worker)(nil),              // 26: tessera.v1.Worker
 }
 var file_api_v1_tessera_proto_depIdxs = []int32{
-	4,  // 0: tessera.v1.ConnectRequest.register:type_name -> tessera.v1.Register
-	5,  // 1: tessera.v1.ConnectRequest.heartbeat:type_name -> tessera.v1.Heartbeat
-	6,  // 2: tessera.v1.ConnectRequest.drain:type_name -> tessera.v1.Drain
-	7,  // 3: tessera.v1.ConnectRequest.leave:type_name -> tessera.v1.Leave
-	8,  // 4: tessera.v1.ConnectResponse.registered:type_name -> tessera.v1.Registered
-	9,  // 5: tessera.v1.ConnectResponse.acknowledged:type_name -> tessera.v1.Acknowledged
-	10, // 6: tessera.v1.Register.hardware:type_name -> tessera.v1.Hardware
-	12, // 7: tessera.v1.Register.runtime:type_name -> tessera.v1.Runtime
-	13, // 8: tessera.v1.Register.status:type_name -> tessera.v1.WorkerStatus
-	13, // 9: tessera.v1.Heartbeat.status:type_name -> tessera.v1.WorkerStatus
-	11, // 10: tessera.v1.Hardware.gpus:type_name -> tessera.v1.Gpu
-	0,  // 11: tessera.v1.WorkerStatus.health:type_name -> tessera.v1.RuntimeHealth
-	14, // 12: tessera.v1.WorkerStatus.models:type_name -> tessera.v1.Model
-	17, // 13: tessera.v1.ListWorkersResponse.workers:type_name -> tessera.v1.Worker
-	1,  // 14: tessera.v1.Worker.state:type_name -> tessera.v1.SessionState
-	10, // 15: tessera.v1.Worker.hardware:type_name -> tessera.v1.Hardware
-	12, // 16: tessera.v1.Worker.runtime:type_name -> tessera.v1.Runtime
-	13, // 17: tessera.v1.Worker.status:type_name -> tessera.v1.WorkerStatus
-	2,  // 18: tessera.v1.WorkerService.Connect:input_type -> tessera.v1.ConnectRequest
-	15, // 19: tessera.v1.ClusterService.ListWorkers:input_type -> tessera.v1.ListWorkersRequest
-	3,  // 20: tessera.v1.WorkerService.Connect:output_type -> tessera.v1.ConnectResponse
-	16, // 21: tessera.v1.ClusterService.ListWorkers:output_type -> tessera.v1.ListWorkersResponse
-	20, // [20:22] is the sub-list for method output_type
-	18, // [18:20] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	13, // 0: tessera.v1.ConnectRequest.register:type_name -> tessera.v1.Register
+	14, // 1: tessera.v1.ConnectRequest.heartbeat:type_name -> tessera.v1.Heartbeat
+	15, // 2: tessera.v1.ConnectRequest.drain:type_name -> tessera.v1.Drain
+	16, // 3: tessera.v1.ConnectRequest.leave:type_name -> tessera.v1.Leave
+	17, // 4: tessera.v1.ConnectResponse.registered:type_name -> tessera.v1.Registered
+	18, // 5: tessera.v1.ConnectResponse.acknowledged:type_name -> tessera.v1.Acknowledged
+	5,  // 6: tessera.v1.ConnectResponse.offer:type_name -> tessera.v1.Offer
+	8,  // 7: tessera.v1.RunRequest.claim:type_name -> tessera.v1.Claim
+	11, // 8: tessera.v1.RunRequest.output:type_name -> tessera.v1.Output
+	12, // 9: tessera.v1.RunRequest.finished:type_name -> tessera.v1.Finished
+	9,  // 10: tessera.v1.RunResponse.start:type_name -> tessera.v1.Start
+	10, // 11: tessera.v1.Start.messages:type_name -> tessera.v1.ChatMessage
+	0,  // 12: tessera.v1.Finished.outcome:type_name -> tessera.v1.Outcome
+	19, // 13: tessera.v1.Register.hardware:type_name -> tessera.v1.Hardware
+	21, // 14: tessera.v1.Register.runtime:type_name -> tessera.v1.Runtime
+	22, // 15: tessera.v1.Register.status:type_name -> tessera.v1.WorkerStatus
+	22, // 16: tessera.v1.Heartbeat.status:type_name -> tessera.v1.WorkerStatus
+	20, // 17: tessera.v1.Hardware.gpus:type_name -> tessera.v1.Gpu
+	1,  // 18: tessera.v1.WorkerStatus.health:type_name -> tessera.v1.RuntimeHealth
+	23, // 19: tessera.v1.WorkerStatus.models:type_name -> tessera.v1.Model
+	26, // 20: tessera.v1.ListWorkersResponse.workers:type_name -> tessera.v1.Worker
+	2,  // 21: tessera.v1.Worker.state:type_name -> tessera.v1.SessionState
+	19, // 22: tessera.v1.Worker.hardware:type_name -> tessera.v1.Hardware
+	21, // 23: tessera.v1.Worker.runtime:type_name -> tessera.v1.Runtime
+	22, // 24: tessera.v1.Worker.status:type_name -> tessera.v1.WorkerStatus
+	3,  // 25: tessera.v1.WorkerService.Connect:input_type -> tessera.v1.ConnectRequest
+	6,  // 26: tessera.v1.WorkerService.Run:input_type -> tessera.v1.RunRequest
+	24, // 27: tessera.v1.ClusterService.ListWorkers:input_type -> tessera.v1.ListWorkersRequest
+	4,  // 28: tessera.v1.WorkerService.Connect:output_type -> tessera.v1.ConnectResponse
+	7,  // 29: tessera.v1.WorkerService.Run:output_type -> tessera.v1.RunResponse
+	25, // 30: tessera.v1.ClusterService.ListWorkers:output_type -> tessera.v1.ListWorkersResponse
+	28, // [28:31] is the sub-list for method output_type
+	25, // [25:28] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_api_v1_tessera_proto_init() }
@@ -1435,16 +2103,25 @@ func file_api_v1_tessera_proto_init() {
 	file_api_v1_tessera_proto_msgTypes[1].OneofWrappers = []any{
 		(*ConnectResponse_Registered)(nil),
 		(*ConnectResponse_Acknowledged)(nil),
+		(*ConnectResponse_Offer)(nil),
 	}
-	file_api_v1_tessera_proto_msgTypes[9].OneofWrappers = []any{}
-	file_api_v1_tessera_proto_msgTypes[11].OneofWrappers = []any{}
+	file_api_v1_tessera_proto_msgTypes[3].OneofWrappers = []any{
+		(*RunRequest_Claim)(nil),
+		(*RunRequest_Output)(nil),
+		(*RunRequest_Finished)(nil),
+	}
+	file_api_v1_tessera_proto_msgTypes[4].OneofWrappers = []any{
+		(*RunResponse_Start)(nil),
+	}
+	file_api_v1_tessera_proto_msgTypes[17].OneofWrappers = []any{}
+	file_api_v1_tessera_proto_msgTypes[19].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1_tessera_proto_rawDesc), len(file_api_v1_tessera_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   16,
+			NumEnums:      3,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

@@ -1,0 +1,510 @@
+package coordinator
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	tesserav1 "github.com/darved2305/Tessera/api/v1"
+	"github.com/darved2305/Tessera/internal/scheduler"
+)
+
+const attemptEvents = 32
+
+var (
+	ErrNoWorker       = errors.New("no connected worker serves this model")
+	ErrAmbiguousModel = errors.New("workers serve different files under this name, use the sha256 digest")
+	ErrQueueFull      = errors.New("too many requests are waiting")
+	ErrQueueTimeout   = errors.New("no worker became free in time")
+	ErrInterrupted    = errors.New("the answer was interrupted after it started")
+	ErrInvalidRequest = errors.New("the model rejected the request")
+	ErrAttemptFailed  = errors.New("the worker could not finish the request")
+
+	errRejected      = errors.New("worker declined the request")
+	errWorkerLost    = errors.New("worker session ended")
+	errOfferExpired  = errors.New("worker did not claim the offer in time")
+	errRunLost       = errors.New("worker closed the request stream early")
+	errAttemptClosed = errors.New("attempt is not open")
+	errCallerDone    = errors.New("caller finished with the attempt")
+	errOutputTooLong = errors.New("answer is larger than the coordinator keeps")
+)
+
+type Request struct {
+	Model       string
+	Messages    []*tesserav1.ChatMessage
+	MaxTokens   uint32
+	Temperature float64
+	Stream      bool
+}
+
+type Answer struct {
+	Text     string
+	Worker   string
+	Attempts int
+	Finished *tesserav1.Finished
+}
+
+type Emit func(worker string, attempts int, text string) error
+
+type attemptID string
+
+type attempt struct {
+	id      attemptID
+	worker  workerID
+	session sessionID
+	claimed bool
+	ended   bool
+	ctx     context.Context
+	end     context.CancelCauseFunc
+	start   *tesserav1.Start
+	started time.Time
+	events  chan *tesserav1.RunRequest
+}
+
+type waiter struct {
+	digest   string
+	failures map[sessionID]time.Time
+	assigned chan *attempt
+}
+
+func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) (Answer, error) {
+	digest, err := c.resolveModel(request.Model)
+	if err != nil {
+		return Answer{}, err
+	}
+	logger := c.logger.With("request", rand.Text()[:12])
+	failures := make(map[sessionID]time.Time)
+	var previous error
+	for number := 1; ; {
+		current, err := c.reserve(ctx, digest, failures)
+		if err != nil {
+			return Answer{Attempts: number - 1}, errors.Join(err, previous)
+		}
+		started := time.Now()
+		answer, err := c.relay(ctx, current, request, func(text string) error {
+			return emit(string(current.worker), number, text)
+		})
+		answer.Worker, answer.Attempts = string(current.worker), number
+		details := []any{"worker", current.worker, "attempt", number, "duration", time.Since(started).Round(time.Millisecond)}
+		if err == nil {
+			logger.Info("request completed", append(details, "prompt_tokens", answer.Finished.PromptTokens, "generated_tokens", answer.Finished.GeneratedTokens)...)
+			return answer, nil
+		}
+		logger.Warn("attempt failed", append(details, "error", err)...)
+		if ctx.Err() != nil || !errors.Is(err, ErrAttemptFailed) {
+			return answer, err
+		}
+		if !errors.Is(err, errRejected) {
+			if number == c.config.MaxAttempts {
+				return answer, err
+			}
+			number++
+		}
+		failures[current.session] = time.Now()
+		previous = err
+	}
+}
+
+func (c *Coordinator) Models() []*tesserav1.Model {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	models := c.members.models()
+	slices.SortFunc(models, func(a, b *tesserav1.Model) int {
+		return strings.Compare(a.Name+a.Sha256, b.Name+b.Sha256)
+	})
+	return slices.CompactFunc(models, func(a, b *tesserav1.Model) bool { return a.Name == b.Name && a.Sha256 == b.Sha256 })
+}
+
+func (c *Coordinator) resolveModel(name string) (string, error) {
+	digest := ""
+	for _, model := range c.Models() {
+		if model.Sha256 == name {
+			return name, nil
+		}
+		if model.Name != name {
+			continue
+		}
+		if digest != "" && digest != model.Sha256 {
+			return "", ErrAmbiguousModel
+		}
+		digest = model.Sha256
+	}
+	if digest == "" {
+		return "", ErrNoWorker
+	}
+	return digest, nil
+}
+
+func (c *Coordinator) reserve(ctx context.Context, digest string, failures map[sessionID]time.Time) (*attempt, error) {
+	w := &waiter{digest: digest, failures: failures, assigned: make(chan *attempt, 1)}
+	c.mu.Lock()
+	if len(c.waiting) >= c.config.MaxQueue {
+		c.mu.Unlock()
+		return nil, ErrQueueFull
+	}
+	c.waiting = append(c.waiting, w)
+	c.assign()
+	c.mu.Unlock()
+
+	timer := time.NewTimer(c.config.QueueTimeout)
+	defer timer.Stop()
+	var reason error
+	select {
+	case current := <-w.assigned:
+		return current, nil
+	case <-timer.C:
+		reason = ErrQueueTimeout
+	case <-ctx.Done():
+		reason = context.Cause(ctx)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if index := slices.Index(c.waiting, w); index >= 0 {
+		c.waiting = slices.Delete(c.waiting, index, index+1)
+		return nil, reason
+	}
+	current := <-w.assigned
+	if ctx.Err() == nil {
+		return current, nil
+	}
+	c.members.closeAttempt(current, errCallerDone)
+	c.assign()
+	return nil, reason
+}
+
+func (c *Coordinator) assign() {
+	c.waiting = slices.DeleteFunc(c.waiting, func(w *waiter) bool {
+		current := c.members.offer(time.Now(), w.digest, w.failures)
+		if current == nil {
+			return false
+		}
+		w.assigned <- current
+		return true
+	})
+}
+
+func (c *Coordinator) relay(ctx context.Context, current *attempt, request Request, emit func(string) error) (Answer, error) {
+	defer c.finishAttempt(current, errCallerDone)
+	start := &tesserav1.Start{Messages: request.Messages, MaxTokens: request.MaxTokens, Temperature: request.Temperature}
+	if deadline, ok := ctx.Deadline(); ok {
+		start.DeadlineMs = uint64(max(time.Until(deadline).Milliseconds(), 1))
+	}
+	if err := c.prepare(current, start); err != nil {
+		return Answer{}, fmt.Errorf("%w: %w", ErrAttemptFailed, err)
+	}
+
+	offer := time.AfterFunc(c.config.OfferTimeout, func() { c.expireOffer(current) })
+	defer offer.Stop()
+	var text strings.Builder
+	visible := false
+	for {
+		message, err := nextEvent(ctx, current)
+		if err != nil && ctx.Err() != nil {
+			return Answer{}, context.Cause(ctx)
+		}
+		if err != nil {
+			return Answer{}, attemptError(visible, err)
+		}
+		if finished := message.GetFinished(); finished != nil {
+			if err := outcomeError(finished); err != nil {
+				return Answer{}, attemptError(visible, err)
+			}
+			return Answer{Text: text.String(), Finished: finished}, nil
+		}
+		output := message.GetOutput().GetText()
+		if !request.Stream {
+			if text.Len()+len(output) > tesserav1.MaxPromptBytes {
+				return Answer{}, errOutputTooLong
+			}
+			text.WriteString(output)
+			continue
+		}
+		visible = true
+		if err := emit(output); err != nil {
+			return Answer{}, fmt.Errorf("deliver answer: %w", err)
+		}
+	}
+}
+
+func nextEvent(ctx context.Context, current *attempt) (*tesserav1.RunRequest, error) {
+	select {
+	case message := <-current.events:
+		return message, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-current.ctx.Done():
+	}
+	select {
+	case message := <-current.events:
+		return message, nil
+	default:
+		return nil, context.Cause(current.ctx)
+	}
+}
+
+func outcomeError(finished *tesserav1.Finished) error {
+	switch finished.Outcome {
+	case tesserav1.Outcome_OUTCOME_COMPLETED:
+		return nil
+	case tesserav1.Outcome_OUTCOME_INVALID:
+		return fmt.Errorf("%w: %s", ErrInvalidRequest, finished.Detail)
+	case tesserav1.Outcome_OUTCOME_REJECTED:
+		return fmt.Errorf("%w: %s", errRejected, finished.Detail)
+	default:
+		return errors.New(finished.Detail)
+	}
+}
+
+func attemptError(visible bool, err error) error {
+	switch {
+	case visible:
+		return fmt.Errorf("%w: %w", ErrInterrupted, err)
+	case errors.Is(err, ErrInvalidRequest):
+		return err
+	default:
+		return fmt.Errorf("%w: %w", ErrAttemptFailed, err)
+	}
+}
+
+func (c *Coordinator) prepare(current *attempt, start *tesserav1.Start) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if current.ended {
+		return context.Cause(current.ctx)
+	}
+	start.ModelSha256 = current.start.ModelSha256
+	current.start = start
+	if !c.members.send(current) {
+		c.members.closeAttempt(current, errSlowWorker)
+		return errSlowWorker
+	}
+	return nil
+}
+
+func (c *Coordinator) expireOffer(current *attempt) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if current.claimed {
+		return
+	}
+	c.members.closeAttempt(current, errOfferExpired)
+	c.assign()
+}
+
+func (c *Coordinator) finishAttempt(current *attempt, cause error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.members.closeAttempt(current, cause)
+	c.assign()
+}
+
+func (c *Coordinator) claim(request *tesserav1.Claim) (*attempt, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.members.claim(sessionID(request.GetSessionId()), attemptID(request.GetAttemptId()))
+}
+
+func (c *Coordinator) Run(stream grpc.BidiStreamingServer[tesserav1.RunRequest, tesserav1.RunResponse]) error {
+	timeout, cancel := context.WithTimeout(stream.Context(), c.config.OfferTimeout)
+	defer cancel()
+	received := make(chan *tesserav1.RunRequest)
+	failed := make(chan error, 1)
+	c.streams.Go(func() {
+		for {
+			request, err := stream.Recv()
+			if err != nil {
+				failed <- err
+				return
+			}
+			select {
+			case received <- request:
+			case <-stream.Context().Done():
+				return
+			}
+		}
+	})
+
+	var current *attempt
+	select {
+	case first := <-received:
+		claimed, err := c.claim(first.GetClaim())
+		if err != nil {
+			return status.Error(codes.Aborted, err.Error())
+		}
+		current = claimed
+	case err := <-failed:
+		return err
+	case <-timeout.Done():
+		return status.Error(codes.DeadlineExceeded, "attempt was not claimed")
+	}
+	err := c.collect(stream, current, received, failed)
+	if err == nil {
+		return nil
+	}
+	c.finishAttempt(current, err)
+	return status.Error(codes.Aborted, err.Error())
+}
+
+func (c *Coordinator) collect(stream grpc.BidiStreamingServer[tesserav1.RunRequest, tesserav1.RunResponse], current *attempt, received <-chan *tesserav1.RunRequest, failed <-chan error) error {
+	if err := stream.Send(&tesserav1.RunResponse{Message: &tesserav1.RunResponse_Start{Start: current.start}}); err != nil {
+		return errRunLost
+	}
+	for {
+		select {
+		case <-current.ctx.Done():
+			return context.Cause(current.ctx)
+		case err := <-failed:
+			if !errors.Is(err, io.EOF) {
+				c.logger.Debug("request stream ended", "attempt", current.id, "error", err)
+			}
+			return errRunLost
+		case message := <-received:
+			if message.GetOutput() == nil && message.GetFinished() == nil {
+				return errors.New("unexpected message on a claimed attempt")
+			}
+			select {
+			case current.events <- message:
+			case <-current.ctx.Done():
+				return context.Cause(current.ctx)
+			}
+			if message.GetFinished() != nil {
+				c.mu.Lock()
+				c.members.releaseAttempt(current)
+				c.assign()
+				c.mu.Unlock()
+				return nil
+			}
+		}
+	}
+}
+
+func (m *membership) models() []*tesserav1.Model {
+	var models []*tesserav1.Model
+	for _, current := range m.members {
+		if current.state == tesserav1.SessionState_SESSION_STATE_CONNECTED {
+			models = append(models, current.status.GetModels()...)
+		}
+	}
+	return models
+}
+
+func (m *membership) offer(now time.Time, digest string, failures map[sessionID]time.Time) *attempt {
+	var eligible []*member
+	var candidates []scheduler.Candidate
+	for _, current := range m.members {
+		m.expireIfOverdue(now, current)
+		if !current.available() || current.failedSinceHeartbeat(failures) || !current.serves(digest) {
+			continue
+		}
+		eligible = append(eligible, current)
+		candidates = append(candidates, scheduler.Candidate{
+			WorkerID:     string(current.worker),
+			Slots:        int(current.status.GetTotalSlots()),
+			Reserved:     len(current.attempts),
+			LastAssigned: current.lastAssigned,
+		})
+	}
+	index, found := scheduler.LeastLoaded(candidates)
+	if !found {
+		return nil
+	}
+	chosen := eligible[index]
+	chosen.lastAssigned = now
+	ctx, end := context.WithCancelCause(context.Background())
+	reserved := &attempt{
+		id:      attemptID(rand.Text()),
+		worker:  chosen.worker,
+		session: chosen.session,
+		ctx:     ctx,
+		end:     end,
+		start:   &tesserav1.Start{ModelSha256: digest},
+		started: now,
+		events:  make(chan *tesserav1.RunRequest, attemptEvents),
+	}
+	chosen.attempts[reserved.id] = reserved
+	return reserved
+}
+
+func (m *membership) send(current *attempt) bool {
+	owner := m.members[current.worker]
+	if owner == nil || owner.session != current.session {
+		return false
+	}
+	select {
+	case owner.offers <- current.id:
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *membership) claim(session sessionID, id attemptID) (*attempt, error) {
+	for _, owner := range m.members {
+		if owner.session != session || !owner.active() {
+			continue
+		}
+		current := owner.attempts[id]
+		if current == nil || current.claimed || current.ended {
+			return nil, errAttemptClosed
+		}
+		current.claimed = true
+		return current, nil
+	}
+	return nil, errSessionNotActive
+}
+
+func (m *membership) closeAttempt(current *attempt, cause error) {
+	if current.ended {
+		return
+	}
+	current.ended = true
+	current.end(cause)
+	if !current.claimed {
+		m.forget(current)
+	}
+}
+
+func (m *membership) releaseAttempt(current *attempt) {
+	current.ended = true
+	m.forget(current)
+}
+
+func (m *membership) forget(current *attempt) {
+	if owner := m.members[current.worker]; owner != nil && owner.session == current.session {
+		delete(owner.attempts, current.id)
+	}
+}
+
+func (m *member) serves(digest string) bool {
+	return slices.ContainsFunc(m.status.GetModels(), func(model *tesserav1.Model) bool { return model.Sha256 == digest })
+}
+
+func (m *member) failedSinceHeartbeat(failures map[sessionID]time.Time) bool {
+	failed, found := failures[m.session]
+	return found && !m.lastHeartbeat.After(failed)
+}
+
+func (m *member) reconcile(reported []string) {
+	for id, current := range m.attempts {
+		if current.ended && !slices.Contains(reported, string(id)) {
+			delete(m.attempts, id)
+		}
+	}
+}
+
+func (m *member) abandonAttempts(cause error) {
+	for id, current := range m.attempts {
+		current.ended = true
+		current.end(cause)
+		delete(m.attempts, id)
+	}
+}

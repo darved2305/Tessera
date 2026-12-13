@@ -45,6 +45,11 @@ jobs:
           sudo systemctl restart tessera-coordinator
           for _ in $(seq 100); do ready && break; sleep 0.2; done
           ready
+          curl -fsS http://127.0.0.1:7421/healthz
+          curl -fsS http://127.0.0.1:7421/v1/chat/completions \
+            -H "Authorization: Bearer $(sudo cat $state/api.key)" \
+            -d '{"model":"simulated","messages":[{"role":"user","content":"hello"}],"max_tokens":3}' \
+            | tee /dev/stderr | grep -q 'simulated-3'
           sudo systemctl stop tessera-worker tessera-coordinator
           test "$(systemctl show -p Result --value tessera-worker)" = success
           test "$(systemctl show -p Result --value tessera-coordinator)" = success

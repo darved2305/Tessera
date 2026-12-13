@@ -41,7 +41,7 @@ type cluster struct {
 func startCluster(t *testing.T, wire *network) *cluster {
 	t.Helper()
 	c, err := coordinator.New(coordinator.Config{
-		HeartbeatInterval: 2 * time.Second, LeaseTimeout: lease, Retention: time.Hour, RegistrationTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second, MaxWorkers: 10,
+		HeartbeatInterval: 2 * time.Second, LeaseTimeout: lease, Retention: time.Hour, RegistrationTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second, MaxWorkers: 10, MaxQueue: 100, MaxAttempts: 2, QueueTimeout: 30 * time.Second, OfferTimeout: 5 * time.Second,
 	}, discard())
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ type testWorker struct {
 	finished chan error
 }
 
-func startWorker(t *testing.T, wire *network, id, instance string) *testWorker {
+func startWorker(t *testing.T, wire *network, id, instance string, options ...func(*link)) *testWorker {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	w := &testWorker{cancel: cancel, finished: make(chan error, 1)}
@@ -110,6 +110,10 @@ func startWorker(t *testing.T, wire *network, id, instance string) *testWorker {
 		release: func() { w.released.Add(1) },
 		timing:  testTiming,
 		logger:  discard(),
+	}
+	w.link.work = newExecutor(w.link.board, discard())
+	for _, option := range options {
+		option(w.link)
 	}
 	go func() { w.finished <- w.link.maintain(ctx) }()
 	return w

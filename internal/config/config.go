@@ -14,7 +14,10 @@ import (
 	"time"
 )
 
-const DefaultAddress = "127.0.0.1:7420"
+const (
+	DefaultAddress    = "127.0.0.1:7420"
+	DefaultAPIAddress = "127.0.0.1:7421"
+)
 
 type Config struct {
 	LogLevel  string `json:"log_level"`
@@ -34,6 +37,20 @@ type Serve struct {
 	RegistrationTimeoutMS int    `json:"registration_timeout_ms"`
 	ShutdownTimeoutMS     int    `json:"shutdown_timeout_ms"`
 	MaxWorkers            int    `json:"max_workers"`
+	MaxQueue              int    `json:"max_queue"`
+	MaxAttempts           int    `json:"max_attempts"`
+	QueueTimeoutMS        int    `json:"queue_timeout_ms"`
+	OfferTimeoutMS        int    `json:"offer_timeout_ms"`
+	API                   API    `json:"api"`
+}
+
+type API struct {
+	Listen           string `json:"listen"`
+	CertificateFile  string `json:"certificate_file"`
+	KeyFile          string `json:"key_file"`
+	RequestTimeoutMS int    `json:"request_timeout_ms"`
+	WriteTimeoutMS   int    `json:"write_timeout_ms"`
+	MaxOutputTokens  int    `json:"max_output_tokens"`
 }
 
 type Join struct {
@@ -45,6 +62,9 @@ type Join struct {
 	DuplicateTimeoutMS    int    `json:"duplicate_timeout_ms"`
 	RetryBaseMS           int    `json:"retry_base_ms"`
 	RetryMaxMS            int    `json:"retry_max_ms"`
+	DrainTimeoutMS        int    `json:"drain_timeout_ms"`
+	SimulatedPromptRate   int    `json:"simulated_prompt_tokens_per_second"`
+	SimulatedOutputRate   int    `json:"simulated_output_tokens_per_second"`
 }
 
 type Status struct {
@@ -92,6 +112,16 @@ func Default() Config {
 			RegistrationTimeoutMS: 5_000,
 			ShutdownTimeoutMS:     5_000,
 			MaxWorkers:            256,
+			MaxQueue:              100,
+			MaxAttempts:           2,
+			QueueTimeoutMS:        30_000,
+			OfferTimeoutMS:        5_000,
+			API: API{
+				Listen:           DefaultAPIAddress,
+				RequestTimeoutMS: 300_000,
+				WriteTimeoutMS:   30_000,
+				MaxOutputTokens:  4_096,
+			},
 		},
 		Join: Join{
 			Coordinator:           DefaultAddress,
@@ -99,6 +129,9 @@ func Default() Config {
 			DuplicateTimeoutMS:    30_000,
 			RetryBaseMS:           250,
 			RetryMaxMS:            10_000,
+			DrainTimeoutMS:        30_000,
+			SimulatedPromptRate:   1_000,
+			SimulatedOutputRate:   50,
 		},
 		Status: Status{Coordinator: DefaultAddress, TimeoutMS: 5_000},
 	}
@@ -178,6 +211,7 @@ func (j Join) Validate() error {
 		"join registration_timeout_ms": j.RegistrationTimeoutMS,
 		"join duplicate_timeout_ms":    j.DuplicateTimeoutMS,
 		"join retry_base_ms":           j.RetryBaseMS,
+		"join drain_timeout_ms":        j.DrainTimeoutMS,
 	}); err != nil {
 		return err
 	}
@@ -191,6 +225,11 @@ func (s Serve) Validate() error {
 	return positive(map[string]int{
 		"serve registration_timeout_ms": s.RegistrationTimeoutMS,
 		"serve shutdown_timeout_ms":     s.ShutdownTimeoutMS,
+		"serve queue_timeout_ms":        s.QueueTimeoutMS,
+		"serve offer_timeout_ms":        s.OfferTimeoutMS,
+		"serve api request_timeout_ms":  s.API.RequestTimeoutMS,
+		"serve api write_timeout_ms":    s.API.WriteTimeoutMS,
+		"serve api max_output_tokens":   s.API.MaxOutputTokens,
 	})
 }
 

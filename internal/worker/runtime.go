@@ -20,7 +20,7 @@ const (
 	maxDetailBytes      = 256
 )
 
-func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.Model, board *statusBoard, retry Backoff, logger *slog.Logger) error {
+func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.Model, board *statusBoard, work *executor, retry Backoff, logger *slog.Logger) error {
 	failures := 0
 	for {
 		started := time.Now()
@@ -36,7 +36,8 @@ func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.M
 		}
 		if err == nil {
 			logger.Info("engine ready", "pid", e.PID(), "load", e.LoadDuration().Round(time.Millisecond))
-			err = monitorEngine(ctx, e, cfg, model, board)
+			err = monitorEngine(ctx, e, cfg, model, board, work)
+			work.withdraw()
 			e.Stop()
 			if ctx.Err() != nil {
 				return nil
@@ -63,11 +64,12 @@ func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.M
 	}
 }
 
-func monitorEngine(ctx context.Context, e *engine.Engine, cfg config.Engine, model *tesserav1.Model, board *statusBoard) error {
+func monitorEngine(ctx context.Context, e *engine.Engine, cfg config.Engine, model *tesserav1.Model, board *statusBoard, work *executor) error {
 	properties := e.Properties()
 	loaded := proto.CloneOf(model)
 	loaded.Quantization = properties.Quantization
 	loaded.ContextPerSlot = uint32(properties.ContextPerSlot)
+	work.use(e.Client(), loaded.Sha256, properties.Slots)
 	board.update(func(status *tesserav1.WorkerStatus) {
 		status.Health = tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY
 		status.HealthDetail = ""

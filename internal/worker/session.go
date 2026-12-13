@@ -28,6 +28,7 @@ type link struct {
 	dialOptions []grpc.DialOption
 	register    *tesserav1.Register
 	board       *statusBoard
+	work        *executor
 	release     func()
 	timing      Timing
 	logger      *slog.Logger
@@ -97,7 +98,8 @@ func (l *link) connect(ctx context.Context, attempt uint64) error {
 	watchdog := time.AfterFunc(l.timing.RegistrationTimeout, func() { end(errRegistrationTimeout) })
 	defer watchdog.Stop()
 
-	s, err := l.join(streamCtx, tesserav1.NewWorkerServiceClient(connection), attempt)
+	client := tesserav1.NewWorkerServiceClient(connection)
+	s, err := l.join(streamCtx, client, attempt)
 	if err != nil {
 		if cause := context.Cause(streamCtx); cause != nil {
 			return cause
@@ -109,6 +111,8 @@ func (l *link) connect(ctx context.Context, attempt uint64) error {
 		return context.Cause(streamCtx)
 	}
 	l.logger.Info("joined cluster", "session", s.id, "heartbeat", s.heartbeatInterval, "lease", s.leaseTimeout)
+	defer l.work.running.Wait()
+	defer end(nil)
 	return l.follow(ctx, streamCtx, end, s)
 }
 
@@ -117,7 +121,7 @@ func (l *link) join(ctx context.Context, client tesserav1.WorkerServiceClient, a
 	if err != nil {
 		return nil, err
 	}
-	s := &session{stream: stream}
+	s := &session{stream: stream, client: client, work: l.work}
 	register := proto.CloneOf(l.register)
 	register.ConnectionAttempt = attempt
 	register.Status = l.board.snapshot()
@@ -174,6 +178,7 @@ func (l *link) follow(ctx, streamCtx context.Context, end context.CancelCauseFun
 		case <-shutdown:
 			shutdown = nil
 			l.logger.Info("draining")
+			l.work.drain()
 			err = s.send(&tesserav1.ConnectRequest{Message: &tesserav1.ConnectRequest_Drain{Drain: &tesserav1.Drain{}}})
 			drainSequence = s.sequence
 		case <-released:
@@ -202,6 +207,8 @@ func (l *link) follow(ctx, streamCtx context.Context, end context.CancelCauseFun
 }
 
 type session struct {
+	client            tesserav1.WorkerServiceClient
+	work              *executor
 	stream            grpc.BidiStreamingClient[tesserav1.ConnectRequest, tesserav1.ConnectResponse]
 	id                string
 	sequence          uint64
@@ -219,7 +226,7 @@ func (s *session) send(request *tesserav1.ConnectRequest) error {
 func (s *session) heartbeat(board *statusBoard) error {
 	refreshMemory(board)
 	return s.send(&tesserav1.ConnectRequest{
-		Message: &tesserav1.ConnectRequest_Heartbeat{Heartbeat: &tesserav1.Heartbeat{Status: board.snapshot()}},
+		Message: &tesserav1.ConnectRequest_Heartbeat{Heartbeat: &tesserav1.Heartbeat{Status: board.snapshot(), ActiveAttempts: s.work.activeAttempts()}},
 	})
 }
 
@@ -229,8 +236,15 @@ func (s *session) receive(ctx context.Context, acknowledged chan<- uint64) error
 		if err != nil {
 			return err
 		}
+		if response.SessionId != s.id {
+			return errProtocol
+		}
+		if offer := response.GetOffer(); offer != nil {
+			s.work.start(ctx, s.client, s.id, offer.AttemptId)
+			continue
+		}
 		message := response.GetAcknowledged()
-		if message == nil || response.SessionId != s.id {
+		if message == nil {
 			return errProtocol
 		}
 		select {

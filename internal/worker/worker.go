@@ -22,6 +22,7 @@ import (
 type Timing struct {
 	RegistrationTimeout time.Duration
 	DuplicateTimeout    time.Duration
+	DrainTimeout        time.Duration
 	Retry               Backoff
 }
 
@@ -29,6 +30,7 @@ type Config struct {
 	Coordinator string
 	ID          string
 	Simulated   bool
+	Simulation  Simulation
 	Engine      config.Engine
 	Timing      Timing
 	DialOptions []grpc.DialOption
@@ -46,17 +48,24 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	defer fail(nil)
 	runtimeCtx, stopRuntime := context.WithCancel(context.WithoutCancel(ctx))
 	var runtime sync.WaitGroup
-	release := func() {
+	stop := func() {
 		stopRuntime()
 		runtime.Wait()
 	}
-	defer release()
+	defer stop()
 
 	board := newStatusBoard(&tesserav1.WorkerStatus{Health: tesserav1.RuntimeHealth_RUNTIME_HEALTH_STARTING})
+	work := newExecutor(board, logger)
 	if cfg.Simulated {
-		board = newStatusBoard(&tesserav1.WorkerStatus{
-			Health:     tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY,
-			TotalSlots: uint32(cfg.Engine.Slots),
+		if cfg.Simulation.PromptTokensPerSecond <= 0 || cfg.Simulation.GenerationTokensPerSecond <= 0 || cfg.Engine.Slots < 1 {
+			return errors.New("simulated speeds and slots must be positive")
+		}
+		model := simulatedModelInfo()
+		work.use(cfg.Simulation, model.Sha256, cfg.Engine.Slots)
+		board.update(func(status *tesserav1.WorkerStatus) {
+			status.Health = tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY
+			status.TotalSlots = uint32(cfg.Engine.Slots)
+			status.Models = []*tesserav1.Model{model}
 		})
 	} else {
 		model, err := describeModel(ctx, cfg.Engine)
@@ -64,7 +73,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 			return err
 		}
 		runtime.Go(func() {
-			if err := superviseRuntime(runtimeCtx, cfg.Engine, model, board, cfg.Timing.Retry, logger); err != nil {
+			if err := superviseRuntime(runtimeCtx, cfg.Engine, model, board, work, cfg.Timing.Retry, logger); err != nil {
 				fail(&runtimeError{err})
 			}
 		})
@@ -76,9 +85,15 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		dialOptions: cfg.DialOptions,
 		register:    register,
 		board:       board,
-		release:     release,
-		timing:      cfg.Timing,
-		logger:      logger,
+		work:        work,
+		release: func() {
+			if !work.waitIdle(cfg.Timing.DrainTimeout) {
+				logger.Warn("stopping with unfinished requests", "attempts", len(work.activeAttempts()))
+			}
+			stop()
+		},
+		timing: cfg.Timing,
+		logger: logger,
 	}
 	if err := l.maintain(ctx); err != nil {
 		return err

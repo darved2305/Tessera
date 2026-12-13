@@ -43,7 +43,10 @@ type member struct {
 	lastSequence  uint64
 	registeredAt  time.Time
 	lastHeartbeat time.Time
+	lastAssigned  time.Time
 	fence         context.CancelCauseFunc
+	attempts      map[attemptID]*attempt
+	offers        chan attemptID
 }
 
 type membership struct {
@@ -70,10 +73,10 @@ func (m *member) active() bool {
 func (m *member) available() bool {
 	return m.state == tesserav1.SessionState_SESSION_STATE_CONNECTED &&
 		m.status.GetHealth() == tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY &&
-		m.status.GetTotalSlots() > m.status.GetBusySlots()
+		int(m.status.GetTotalSlots()) > len(m.attempts)
 }
 
-func (m *membership) register(now time.Time, request registration, session sessionID, sequence uint64, fence context.CancelCauseFunc) error {
+func (m *membership) register(now time.Time, request registration, session sessionID, sequence uint64, offers chan attemptID, fence context.CancelCauseFunc) error {
 	existing := m.members[request.worker]
 	if existing != nil {
 		m.expireIfOverdue(now, existing)
@@ -89,6 +92,7 @@ func (m *membership) register(now time.Time, request registration, session sessi
 	}
 	if existing != nil && existing.active() {
 		existing.fence(errSessionReplaced)
+		existing.abandonAttempts(errWorkerLost)
 	}
 	m.members[request.worker] = &member{
 		registration:  request,
@@ -98,17 +102,20 @@ func (m *membership) register(now time.Time, request registration, session sessi
 		registeredAt:  now,
 		lastHeartbeat: now,
 		fence:         fence,
+		attempts:      make(map[attemptID]*attempt),
+		offers:        offers,
 	}
 	return nil
 }
 
-func (m *membership) heartbeat(now time.Time, worker workerID, session sessionID, sequence uint64, status *tesserav1.WorkerStatus) error {
+func (m *membership) heartbeat(now time.Time, worker workerID, session sessionID, sequence uint64, heartbeat *tesserav1.Heartbeat) error {
 	current, err := m.advance(now, worker, session, sequence)
 	if err != nil {
 		return err
 	}
 	current.lastHeartbeat = now
-	current.status = status
+	current.status = heartbeat.Status
+	current.reconcile(heartbeat.ActiveAttempts)
 	return nil
 }
 
@@ -122,9 +129,11 @@ func (m *membership) drain(now time.Time, worker workerID, session sessionID, se
 }
 
 func (m *membership) leave(now time.Time, worker workerID, session sessionID, sequence uint64) error {
-	if _, err := m.advance(now, worker, session, sequence); err != nil {
+	current, err := m.advance(now, worker, session, sequence)
+	if err != nil {
 		return err
 	}
+	current.abandonAttempts(errWorkerLost)
 	delete(m.members, worker)
 	return nil
 }
@@ -135,6 +144,7 @@ func (m *membership) disconnect(worker workerID, session sessionID) bool {
 		return false
 	}
 	current.state = tesserav1.SessionState_SESSION_STATE_DISCONNECTED
+	current.abandonAttempts(errWorkerLost)
 	return true
 }
 
@@ -165,6 +175,7 @@ func (m *membership) list(now time.Time) []*tesserav1.Worker {
 			Hardware:           current.hardware,
 			Runtime:            current.runtime,
 			Status:             current.status,
+			ReservedSlots:      uint32(len(current.attempts)),
 			LastHeartbeatAgeMs: uint64(now.Sub(current.lastHeartbeat).Milliseconds()),
 			SessionAgeMs:       uint64(now.Sub(current.registeredAt).Milliseconds()),
 		})
@@ -199,6 +210,7 @@ func (m *membership) expireIfOverdue(now time.Time, current *member) bool {
 	}
 	current.state = tesserav1.SessionState_SESSION_STATE_EXPIRED
 	current.fence(errSessionExpired)
+	current.abandonAttempts(errWorkerLost)
 	return true
 }
 

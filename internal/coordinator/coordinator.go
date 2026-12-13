@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	streamsPerPeer = 16
+	streamsPerPeer = maxSlots + 16
 	outboxMessages = 8
 )
 
@@ -41,6 +41,10 @@ type Config struct {
 	RegistrationTimeout time.Duration
 	ShutdownTimeout     time.Duration
 	MaxWorkers          int
+	MaxQueue            int
+	MaxAttempts         int
+	QueueTimeout        time.Duration
+	OfferTimeout        time.Duration
 }
 
 type Coordinator struct {
@@ -51,6 +55,7 @@ type Coordinator struct {
 	logger  *slog.Logger
 	mu      sync.Mutex
 	members *membership
+	waiting []*waiter
 	closing context.Context
 	close   context.CancelCauseFunc
 	streams sync.WaitGroup
@@ -68,6 +73,9 @@ func New(config Config, logger *slog.Logger) (*Coordinator, error) {
 	}
 	if config.RegistrationTimeout <= 0 || config.ShutdownTimeout <= 0 {
 		return nil, errors.New("registration and shutdown timeouts must be positive")
+	}
+	if config.MaxQueue < 1 || config.MaxAttempts < 1 || config.QueueTimeout <= 0 || config.OfferTimeout <= 0 {
+		return nil, errors.New("queue, attempt and offer limits must be positive")
 	}
 	closing, cancel := context.WithCancelCause(context.Background())
 	return &Coordinator{
@@ -138,14 +146,15 @@ func (c *Coordinator) Connect(stream grpc.BidiStreamingServer[tesserav1.ConnectR
 	}
 	session := sessionID(rand.Text())
 	logger := c.logger.With("worker", request.worker, "session", session)
-	if err := c.register(request, session, first.Sequence, end); err != nil {
+	offers := make(chan attemptID, maxSlots)
+	if err := c.register(request, session, first.Sequence, offers, end); err != nil {
 		logger.Warn("worker rejected", "reason", err)
 		return closingStatus(err)
 	}
 	logger.Info("worker registered", "simulated", request.simulated, "attempt", request.attempt)
 
 	outbox := make(chan *tesserav1.ConnectResponse, outboxMessages)
-	c.streams.Go(func() { send(ctx, end, stream, outbox) })
+	c.streams.Go(func() { send(ctx, end, stream, session, outbox, offers) })
 	outbox <- &tesserav1.ConnectResponse{
 		SessionId: string(session),
 		Message: &tesserav1.ConnectResponse_Registered{Registered: &tesserav1.Registered{
@@ -169,10 +178,11 @@ func (c *Coordinator) Connect(stream grpc.BidiStreamingServer[tesserav1.ConnectR
 	return closingStatus(err)
 }
 
-func (c *Coordinator) register(request registration, session sessionID, sequence uint64, fence context.CancelCauseFunc) error {
+func (c *Coordinator) register(request registration, session sessionID, sequence uint64, offers chan attemptID, fence context.CancelCauseFunc) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.members.register(time.Now(), request, session, sequence, fence)
+	defer c.assign()
+	return c.members.register(time.Now(), request, session, sequence, offers, fence)
 }
 
 func (c *Coordinator) follow(ctx context.Context, worker workerID, session sessionID, received <-chan *tesserav1.ConnectRequest, outbox chan<- *tesserav1.ConnectResponse, logger *slog.Logger) error {
@@ -213,10 +223,11 @@ func (c *Coordinator) apply(worker workerID, session sessionID, request *tessera
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	defer c.assign()
 	now := time.Now()
 	switch message := request.Message.(type) {
 	case *tesserav1.ConnectRequest_Heartbeat:
-		return c.members.heartbeat(now, worker, session, request.Sequence, message.Heartbeat.Status)
+		return c.members.heartbeat(now, worker, session, request.Sequence, message.Heartbeat)
 	case *tesserav1.ConnectRequest_Drain:
 		return c.members.drain(now, worker, session, request.Sequence)
 	case *tesserav1.ConnectRequest_Leave:
@@ -262,15 +273,21 @@ func receive(ctx context.Context, end context.CancelCauseFunc, stream grpc.BidiS
 	}
 }
 
-func send(ctx context.Context, end context.CancelCauseFunc, stream grpc.BidiStreamingServer[tesserav1.ConnectRequest, tesserav1.ConnectResponse], outbox <-chan *tesserav1.ConnectResponse) {
+func send(ctx context.Context, end context.CancelCauseFunc, stream grpc.BidiStreamingServer[tesserav1.ConnectRequest, tesserav1.ConnectResponse], session sessionID, outbox <-chan *tesserav1.ConnectResponse, offers <-chan attemptID) {
+	response := <-outbox
 	for {
+		if err := stream.Send(response); err != nil {
+			end(err)
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case response := <-outbox:
-			if err := stream.Send(response); err != nil {
-				end(err)
-				return
+		case response = <-outbox:
+		case id := <-offers:
+			response = &tesserav1.ConnectResponse{
+				SessionId: string(session),
+				Message:   &tesserav1.ConnectResponse_Offer{Offer: &tesserav1.Offer{AttemptId: string(id)}},
 			}
 		}
 	}

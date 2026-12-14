@@ -54,6 +54,7 @@ type Serve struct {
 	Policy                string `json:"policy"`
 	LearningWindow        int    `json:"learning_window"`
 	QueueTimeoutMS        int    `json:"queue_timeout_ms"`
+	MaxHeadStartMS        int    `json:"max_head_start_ms"`
 	OfferTimeoutMS        int    `json:"offer_timeout_ms"`
 	API                   API    `json:"api"`
 }
@@ -153,7 +154,8 @@ func Default() Config {
 			MaxAttempts:           3,
 			Policy:                "fastest_finish",
 			LearningWindow:        20,
-			QueueTimeoutMS:        30_000,
+			QueueTimeoutMS:        300_000,
+			MaxHeadStartMS:        20_000,
 			OfferTimeoutMS:        1_000,
 			API: API{
 				Listen:           DefaultAPIAddress,

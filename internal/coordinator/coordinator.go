@@ -52,6 +52,7 @@ type Config struct {
 	OfferTimeout        time.Duration
 	Policy              scheduler.Policy
 	LearningWindow      int
+	MaxHeadStart        time.Duration
 	Approvals           func() (Approvals, error)
 }
 
@@ -84,6 +85,9 @@ func New(config Config, logger *slog.Logger) (*Coordinator, error) {
 	}
 	if config.LearningWindow < 1 || config.MaxQueue < 1 || config.MaxAttempts < 1 || config.QueueTimeout <= 0 || config.OfferTimeout <= 0 {
 		return nil, errors.New("queue, attempt, offer and learning limits must be positive")
+	}
+	if config.MaxHeadStart < 0 {
+		return nil, errors.New("the head start of running conversations must not be negative")
 	}
 	if config.Policy != scheduler.FastestFinish && config.Policy != scheduler.LeastBusy {
 		return nil, fmt.Errorf("policy must be %s or %s", scheduler.FastestFinish, scheduler.LeastBusy)

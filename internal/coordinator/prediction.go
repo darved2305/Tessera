@@ -14,6 +14,8 @@ type shape struct {
 	digest    string
 	prefixes  []prefix.Boundary
 	maxTokens int
+	began     time.Time
+	turn      time.Time
 }
 
 type modelStatistics struct {
@@ -23,6 +25,9 @@ type modelStatistics struct {
 
 func shapeOf(digest string, request Request) shape {
 	s := shape{digest: digest, maxTokens: int(request.MaxTokens)}
+	if request.API == tesserav1.API_API_COUNT_TOKENS {
+		return s
+	}
 	if request.Body != nil {
 		s.prefixes = prefix.OfBody(request.Body)
 		return s
@@ -78,7 +83,7 @@ func (m *member) refreshProfile(previous *tesserav1.WorkerStatus) {
 	m.profile = scheduler.NewProfile(measured)
 }
 
-func (m *membership) estimate(current *member, s shape) scheduler.Work {
+func (m *membership) estimate(now time.Time, current *member, s shape) scheduler.Work {
 	statistics := m.statisticsOf(s.digest)
 	reuse, observed := current.reuse.Value()
 	if !observed {
@@ -89,7 +94,13 @@ func (m *membership) estimate(current *member, s shape) scheduler.Work {
 	if longest > 0 {
 		expected = min(expected, longest)
 	}
+	forgotten := 0.0
+	if victim, loses := current.slotFor(s); loses {
+		held := current.held[victim]
+		forgotten = float64(held.last().Bytes) * m.tokensPerByte(s.digest) * m.returns.chance(now.Sub(held.usedAt))
+	}
 	return scheduler.Work{
+		ForgottenTokens:  forgotten,
 		PromptTokens:     int(fresh*m.tokensPerByte(s.digest)) + 1,
 		OutputTokens:     expected,
 		MostOutputTokens: longest,

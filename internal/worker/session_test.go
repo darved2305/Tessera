@@ -41,13 +41,13 @@ type cluster struct {
 
 func startCluster(t *testing.T, wire *network) *cluster {
 	t.Helper()
-	return startClusterWith(t, wire, scheduler.FastestFinish)
+	return startClusterWith(t, wire, scheduler.FastestFinish, 30*time.Second)
 }
 
-func startClusterWith(t *testing.T, wire *network, policy scheduler.Policy) *cluster {
+func startClusterWith(t *testing.T, wire *network, policy scheduler.Policy, queue time.Duration) *cluster {
 	t.Helper()
 	c, err := coordinator.New(coordinator.Config{
-		HeartbeatInterval: 2 * time.Second, LeaseTimeout: lease, Retention: time.Hour, RegistrationTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second, MaxWorkers: 10, MaxQueue: 100, MaxAttempts: 2, LearningWindow: 20, Policy: policy, QueueTimeout: 30 * time.Second, OfferTimeout: 5 * time.Second,
+		HeartbeatInterval: 2 * time.Second, LeaseTimeout: lease, Retention: time.Hour, RegistrationTimeout: 5 * time.Second, ShutdownTimeout: 5 * time.Second, MaxWorkers: 10, MaxQueue: 100, MaxAttempts: 2, LearningWindow: 20, Policy: policy, QueueTimeout: queue, OfferTimeout: 5 * time.Second, MaxHeadStart: 20 * time.Second,
 	}, discard())
 	if err != nil {
 		t.Fatal(err)

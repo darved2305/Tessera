@@ -102,6 +102,17 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 	}
 	logger := c.logger.With("request", rand.Text()[:12])
 	wanted := shapeOf(digest, request)
+	c.mu.Lock()
+	c.members.returns.arrive(&wanted, time.Now(), c.config.MaxHeadStart, c.config.LearningWindow)
+	c.mu.Unlock()
+	answered := false
+	defer func() {
+		if !answered {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.members.returns.pause(wanted, time.Now(), c.config.LearningWindow)
+		}
+	}()
 	failures := make(map[sessionID]time.Time)
 	var previous error
 	var queued time.Duration
@@ -121,6 +132,7 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 		details := []any{"worker", current.worker, "attempt", number, "duration", time.Since(started).Round(time.Millisecond),
 			"predicted", current.predicted.Round(time.Millisecond), "queued", started.Sub(arrived).Round(time.Millisecond)}
 		if err == nil {
+			answered = true
 			logger.Info("request completed", append(details, "prompt_tokens", answer.Finished.PromptTokens, "generated_tokens", answer.Finished.GeneratedTokens)...)
 			return answer, nil
 		}
@@ -188,7 +200,8 @@ func (c *Coordinator) reserve(ctx context.Context, wanted shape, failures map[se
 		c.mu.Unlock()
 		return nil, ErrQueueFull
 	}
-	c.waiting = append(c.waiting, w)
+	place, _ := slices.BinarySearchFunc(c.waiting, w, func(a, b *waiter) int { return cmp.Or(a.shape.turn.Compare(b.shape.turn), -1) })
+	c.waiting = slices.Insert(c.waiting, place, w)
 	c.assign()
 	c.mu.Unlock()
 
@@ -452,6 +465,7 @@ func (c *Coordinator) collect(stream grpc.BidiStreamingServer[tesserav1.RunReque
 			if message.GetFinished() != nil {
 				c.mu.Lock()
 				c.members.learn(current, message.GetFinished())
+				c.members.keep(current, message.GetFinished(), time.Now())
 				c.members.releaseAttempt(current)
 				c.assign()
 				c.mu.Unlock()
@@ -520,7 +534,7 @@ func (m *membership) offer(now time.Time, policy scheduler.Policy, available can
 		if !current.active() || !current.serves(w.shape.digest) || !m.approvals.allows(w.shape.digest) || current.failedSinceHeartbeat(w.failures) {
 			return scheduler.Work{}, false
 		}
-		return m.estimate(current, w.shape), true
+		return m.estimate(now, current, w.shape), true
 	}
 	choice, found := scheduler.Choose(policy, available.workers, work)
 	if !found {
@@ -543,7 +557,7 @@ func (m *membership) offer(now time.Time, policy scheduler.Policy, available can
 		choice = idle
 	}
 	chosen := available.members[choice.Worker]
-	estimate := m.estimate(chosen, w.shape)
+	estimate := m.estimate(now, chosen, w.shape)
 	choice.Commit()
 	choice.Worker.LastAssigned = now
 	chosen.lastAssigned = now
@@ -563,6 +577,7 @@ func (m *membership) offer(now time.Time, policy scheduler.Policy, available can
 		predicted:     choice.Finish,
 	}
 	chosen.attempts[reserved.id] = reserved
+	chosen.hold(reserved)
 	return reserved
 }
 
@@ -605,6 +620,15 @@ func (m *membership) closeAttempt(current *attempt, cause error) {
 	}
 }
 
+func (m *membership) keep(current *attempt, finished *tesserav1.Finished, now time.Time) {
+	owner := m.members[current.worker]
+	if owner == nil || owner.session != current.session || finished.GetOutcome() != tesserav1.Outcome_OUTCOME_COMPLETED {
+		return
+	}
+	owner.letGo(current, now, true)
+	m.returns.pause(current.shape, now, m.learningWindow)
+}
+
 func (m *membership) releaseAttempt(current *attempt) {
 	current.ended = true
 	m.forget(current)
@@ -612,6 +636,7 @@ func (m *membership) releaseAttempt(current *attempt) {
 
 func (m *membership) forget(current *attempt) {
 	if owner := m.members[current.worker]; owner != nil && owner.session == current.session {
+		owner.letGo(current, time.Time{}, false)
 		delete(owner.attempts, current.id)
 	}
 }

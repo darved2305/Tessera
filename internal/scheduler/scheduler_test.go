@@ -191,3 +191,34 @@ func TestCutoffIsNotHiddenByTheEstimateCap(t *testing.T) {
 		t.Fatal("a two hour answer was placed on a worker leaving in 90 minutes")
 	}
 }
+
+func TestDelayToOthersDecides(t *testing.T) {
+	shared := func(id string, remaining ...time.Duration) *Worker {
+		return &Worker{ID: id, Slots: 4, Remaining: remaining, Profile: NewProfile([]Speed{
+			{Concurrency: 1, PromptPerSecond: 1000, GenerationPerSecond: 40}, {Concurrency: 4, PromptPerSecond: 1000, GenerationPerSecond: 40}})}
+	}
+	long := Work{PromptTokens: 2000, OutputTokens: 40}
+	if choice := choose(t, FastestFinish, long, shared("busy", 9*time.Second, 9*time.Second), shared("idle")); choice.Worker.ID != "idle" || choice.Cost != 3*time.Second {
+		t.Fatalf("chose %s at a cost of %v", choice.Worker.ID, choice.Cost)
+	}
+	choice := choose(t, FastestFinish, long, shared("busy", 9*time.Second, 9*time.Second))
+	if choice.Finish != 3*time.Second || choice.Cost != 7*time.Second {
+		t.Fatalf("reading 2 s of prompt beside two answers finishes in %v and costs %v", choice.Finish, choice.Cost)
+	}
+	slower := shared("slower", 10*time.Second)
+	slower.Profile = NewProfile([]Speed{{Concurrency: 1, PromptPerSecond: 1000, GenerationPerSecond: 40}, {Concurrency: 2, PromptPerSecond: 1000, GenerationPerSecond: 20}})
+	if choice := choose(t, FastestFinish, Work{PromptTokens: 0, OutputTokens: 20}, slower); choice.Finish != time.Second || choice.Cost != 11*time.Second {
+		t.Fatalf("halving another answer's speed finishes in %v and costs %v", choice.Finish, choice.Cost)
+	}
+	workers := []*Worker{shared("a"), shared("b")}
+	Prepare(workers)
+	if choice, _ := Choose(FastestFinish, workers, func(w *Worker) (Work, bool) {
+		work := long
+		if w.ID == "a" {
+			work.ForgottenTokens = 500
+		}
+		return work, true
+	}); choice.Worker.ID != "b" {
+		t.Fatal("a conversation was pushed out although an equal worker had room")
+	}
+}

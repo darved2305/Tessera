@@ -52,6 +52,7 @@ type member struct {
 	offers        chan attemptID
 	profile       *scheduler.Profile
 	remembered    map[prefix.Key]struct{}
+	held          []heldConversation
 	reuse         scheduler.Average
 	leavesAt      time.Time
 	ignoredOffer  bool
@@ -69,6 +70,7 @@ type membership struct {
 	learningWindow int
 	seenModels     map[string]seenModel
 	approvals      Approvals
+	returns        returns
 }
 
 func newMembership(leaseTimeout, retention time.Duration, limit, learningWindow int) *membership {
@@ -171,6 +173,7 @@ func (m *membership) heartbeat(now time.Time, worker workerID, session sessionID
 	current.noteCutoff(now)
 	m.noteModels(now, heartbeat.Status.GetModels())
 	current.refreshMemory(heartbeat.RememberedConversations)
+	current.dropForgotten()
 	current.dropUnreported(heartbeat.ActiveAttempts)
 	return nil
 }

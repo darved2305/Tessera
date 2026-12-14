@@ -17,6 +17,7 @@ type Work struct {
 	PromptTokens     int
 	OutputTokens     int
 	MostOutputTokens int
+	ForgottenTokens  float64
 }
 
 type Worker struct {
@@ -36,6 +37,7 @@ type Choice struct {
 	Worker *Worker
 	Wait   time.Duration
 	Finish time.Duration
+	Cost   time.Duration
 }
 
 func Prepare(workers []*Worker) {
@@ -68,6 +70,7 @@ func Choose(policy Policy, workers []*Worker, work func(*Worker) (Work, bool)) (
 		}
 		candidate := Choice{Worker: worker, Wait: worker.free[0]}
 		candidate.Finish = candidate.Wait + worker.serviceTime(request)
+		candidate.Cost = candidate.Finish + worker.delayToOthers(request)
 		if !worker.fitsCutoff(candidate.Wait, request) {
 			continue
 		}
@@ -90,6 +93,27 @@ func (w *Worker) serviceTime(work Work) time.Duration {
 		return 0
 	}
 	return seconds(float64(work.PromptTokens)/speed.PromptPerSecond + float64(work.OutputTokens)/speed.GenerationPerSecond)
+}
+
+func (w *Worker) delayToOthers(work Work) time.Duration {
+	alone, known := w.Profile.At(1)
+	if !known {
+		return 0
+	}
+	forgotten := seconds(work.ForgottenTokens / alone.PromptPerSecond)
+	running := min(w.assigned, w.Slots-1)
+	if running == 0 {
+		return forgotten
+	}
+	before, _ := w.Profile.At(running)
+	after, _ := w.Profile.At(running + 1)
+	slower := max(before.GenerationPerSecond/after.GenerationPerSecond-1, 0)
+	reading := time.Duration(running) * seconds(float64(work.PromptTokens)/alone.PromptPerSecond)
+	var writing time.Duration
+	for _, left := range w.Remaining[:min(len(w.Remaining), running)] {
+		writing += time.Duration(slower * float64(left))
+	}
+	return forgotten + reading + writing
 }
 
 func (w *Worker) fitsCutoff(wait time.Duration, work Work) bool {
@@ -115,7 +139,7 @@ func better(policy Policy, a, b Choice) bool {
 	load := cmp.Compare(a.Worker.assigned*b.Worker.Slots, b.Worker.assigned*a.Worker.Slots)
 	order := cmp.Or(a.Worker.LastAssigned.Compare(b.Worker.LastAssigned), cmp.Compare(a.Worker.ID, b.Worker.ID))
 	if policy == FastestFinish {
-		return cmp.Or(cmp.Compare(a.Finish, b.Finish), cmp.Compare(free(a), free(b)), load, order) < 0
+		return cmp.Or(cmp.Compare(a.Cost, b.Cost), cmp.Compare(free(a), free(b)), load, order) < 0
 	}
 	return cmp.Or(cmp.Compare(free(a), free(b)), load, order) < 0
 }

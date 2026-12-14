@@ -95,7 +95,7 @@ func runFleet(t *testing.T, policy scheduler.Policy, seed uint64, conversations,
 	var result fleetResult
 	synctest.Test(t, func(t *testing.T) {
 		var wire network
-		c := startClusterWith(t, &wire, policy)
+		c := startClusterWith(t, &wire, policy, 30*time.Second)
 		defer c.stop()
 		var workers []*testWorker
 		for _, machine := range []struct {

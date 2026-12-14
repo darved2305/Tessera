@@ -34,7 +34,7 @@ func (a *API) readBody(w http.ResponseWriter, r *http.Request, control *http.Res
 	return nil, invalid("request body: %v", err)
 }
 
-func needsRelay(body map[string]any) bool {
+func needsForward(body map[string]any) bool {
 	if slices.ContainsFunc(extendedChatFields, func(field string) bool { return body[field] != nil }) {
 		return true
 	}
@@ -47,30 +47,30 @@ func needsRelay(body map[string]any) bool {
 }
 
 func (a *API) createMessage(w http.ResponseWriter, r *http.Request) {
-	a.relay(w, r, tesserav1.API_API_MESSAGES)
+	a.forward(w, r, tesserav1.API_API_MESSAGES)
 }
 
 func (a *API) countTokens(w http.ResponseWriter, r *http.Request) {
-	a.relay(w, r, tesserav1.API_API_COUNT_TOKENS)
+	a.forward(w, r, tesserav1.API_API_COUNT_TOKENS)
 }
 
-func (a *API) relay(w http.ResponseWriter, r *http.Request, kind tesserav1.API) {
+func (a *API) forward(w http.ResponseWriter, r *http.Request, kind tesserav1.API) {
 	control := http.NewResponseController(w)
 	content, err := a.readBody(w, r, control)
 	if err != nil {
-		writeRelayError(w, kind, toAPIError(err))
+		writeForwardError(w, kind, toAPIError(err))
 		return
 	}
 	body, err := prefix.DecodeBody(content)
 	if err != nil {
-		writeRelayError(w, kind, toAPIError(invalid("%v", err)))
+		writeForwardError(w, kind, toAPIError(invalid("%v", err)))
 		return
 	}
-	a.relayBody(w, r, control, kind, body)
+	a.forwardBody(w, r, control, kind, body)
 }
 
-func (a *API) relayBody(w http.ResponseWriter, r *http.Request, control *http.ResponseController, kind tesserav1.API, body map[string]any) {
-	request, err := a.relayRequest(kind, body)
+func (a *API) forwardBody(w http.ResponseWriter, r *http.Request, control *http.ResponseController, kind tesserav1.API, body map[string]any) {
+	request, err := a.forwardRequest(kind, body)
 	if err == nil {
 		var cancel func()
 		if r, cancel, err = a.limit(r); err == nil {
@@ -78,10 +78,10 @@ func (a *API) relayBody(w http.ResponseWriter, r *http.Request, control *http.Re
 		}
 	}
 	if err != nil {
-		writeRelayError(w, kind, toAPIError(err))
+		writeForwardError(w, kind, toAPIError(err))
 		return
 	}
-	reply := &relayReply{w: w, control: control, writeTimeout: a.config.WriteTimeout, kind: kind, model: request.Model}
+	reply := &forwardReply{w: w, control: control, writeTimeout: a.config.WriteTimeout, kind: kind, model: request.Model}
 	answer, err := a.generator.Generate(r.Context(), request, reply.event)
 	if err != nil {
 		reply.fail(toAPIError(err))
@@ -90,7 +90,7 @@ func (a *API) relayBody(w http.ResponseWriter, r *http.Request, control *http.Re
 	reply.finish(answer, request.Stream)
 }
 
-func (a *API) relayRequest(kind tesserav1.API, body map[string]any) (coordinator.Request, error) {
+func (a *API) forwardRequest(kind tesserav1.API, body map[string]any) (coordinator.Request, error) {
 	allowed := messageFields
 	if kind == tesserav1.API_API_CHAT {
 		allowed = chatFields
@@ -147,7 +147,7 @@ func (a *API) outputLimit(body map[string]any) (int, error) {
 	return limit, nil
 }
 
-type relayReply struct {
+type forwardReply struct {
 	w            http.ResponseWriter
 	control      *http.ResponseController
 	writeTimeout time.Duration
@@ -156,7 +156,7 @@ type relayReply struct {
 	started      bool
 }
 
-func (r *relayReply) event(worker string, attempts int, output *tesserav1.Output) error {
+func (r *forwardReply) event(worker string, attempts int, output *tesserav1.Output) error {
 	if !r.started {
 		r.started = true
 		identify(r.w, worker, attempts)
@@ -171,14 +171,14 @@ func (r *relayReply) event(worker string, attempts int, output *tesserav1.Output
 	return r.send(kind, data)
 }
 
-func (r *relayReply) send(kind string, data []byte) error {
+func (r *forwardReply) send(kind string, data []byte) error {
 	if r.kind == tesserav1.API_API_MESSAGES {
 		return writeStream(r.w, r.control, r.writeTimeout, "event: "+kind+"\ndata: "+string(data)+"\n\n")
 	}
 	return writeStream(r.w, r.control, r.writeTimeout, "data: "+string(data)+"\n\n")
 }
 
-func (r *relayReply) clean(data []byte) (string, []byte, error) {
+func (r *forwardReply) clean(data []byte) (string, []byte, error) {
 	event, err := prefix.DecodeBody(data)
 	if err != nil {
 		return "", nil, err
@@ -196,7 +196,7 @@ func (r *relayReply) clean(data []byte) (string, []byte, error) {
 	return kind, encoded, err
 }
 
-func (r *relayReply) finish(answer coordinator.Answer, stream bool) {
+func (r *forwardReply) finish(answer coordinator.Answer, stream bool) {
 	if stream {
 		if r.kind == tesserav1.API_API_CHAT {
 			writeStream(r.w, r.control, r.writeTimeout, "data: [DONE]\n\n")
@@ -214,20 +214,20 @@ func (r *relayReply) finish(answer coordinator.Answer, stream bool) {
 	r.w.Write(append(data, '\n'))
 }
 
-func (r *relayReply) fail(failure apiError) {
+func (r *forwardReply) fail(failure apiError) {
 	if !r.started {
 		r.control.SetWriteDeadline(time.Now().Add(r.writeTimeout))
-		writeRelayError(r.w, r.kind, failure)
+		writeForwardError(r.w, r.kind, failure)
 		return
 	}
-	encoded, err := json.Marshal(relayError(r.kind, failure))
+	encoded, err := json.Marshal(forwardError(r.kind, failure))
 	if err != nil {
 		return
 	}
 	r.send("error", encoded)
 }
 
-func relayError(kind tesserav1.API, failure apiError) map[string]any {
+func forwardError(kind tesserav1.API, failure apiError) map[string]any {
 	if kind == tesserav1.API_API_CHAT {
 		return map[string]any{"error": failure}
 	}
@@ -247,9 +247,9 @@ func relayError(kind tesserav1.API, failure apiError) map[string]any {
 	return map[string]any{"type": "error", "error": map[string]any{"type": name, "message": failure.Message}}
 }
 
-func writeRelayError(w http.ResponseWriter, kind tesserav1.API, failure apiError) {
+func writeForwardError(w http.ResponseWriter, kind tesserav1.API, failure apiError) {
 	if failure.status == http.StatusServiceUnavailable || failure.status == http.StatusTooManyRequests {
 		w.Header().Set("Retry-After", retryAfter)
 	}
-	writeJSON(w, failure.status, relayError(kind, failure))
+	writeJSON(w, failure.status, forwardError(kind, failure))
 }

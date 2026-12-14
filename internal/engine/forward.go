@@ -18,18 +18,18 @@ const (
 	CountTokensPath = "/v1/messages/count_tokens"
 )
 
-type RelayRequest struct {
+type ForwardRequest struct {
 	Path string
 	Body map[string]any
 	Slot *int
 }
 
-type RelayEvent struct {
+type ForwardEvent struct {
 	Data    []byte
 	Visible bool
 }
 
-type relayedEvent struct {
+type forwardedEvent struct {
 	Type    string       `json:"type"`
 	Error   *engineError `json:"error"`
 	Timings *Timings     `json:"timings"`
@@ -50,7 +50,7 @@ type relayedEvent struct {
 	StopReason string `json:"stop_reason"`
 }
 
-func (e relayedEvent) visible() bool {
+func (e forwardedEvent) visible() bool {
 	if e.Type == "content_block_delta" || e.Type == "content_block_start" && e.ContentBlock.Type == "tool_use" {
 		return true
 	}
@@ -62,7 +62,7 @@ func (e relayedEvent) visible() bool {
 	return false
 }
 
-func (e relayedEvent) finish() string {
+func (e forwardedEvent) finish() string {
 	if e.Delta.StopReason != "" {
 		return e.Delta.StopReason
 	}
@@ -74,7 +74,7 @@ func (e relayedEvent) finish() string {
 	return e.StopReason
 }
 
-func (c *Client) Relay(ctx context.Context, request RelayRequest, emit func(RelayEvent) error) (Result, error) {
+func (c *Client) Forward(ctx context.Context, request ForwardRequest, emit func(ForwardEvent) error) (Result, error) {
 	body := maps.Clone(request.Body)
 	if request.Slot != nil {
 		body["id_slot"] = *request.Slot
@@ -82,14 +82,14 @@ func (c *Client) Relay(ctx context.Context, request RelayRequest, emit func(Rela
 	started := time.Now()
 	response, err := c.send(ctx, http.MethodPost, request.Path, body)
 	if err != nil {
-		return Result{}, fmt.Errorf("relay request: %w", err)
+		return Result{}, fmt.Errorf("forward request: %w", err)
 	}
 	defer response.Body.Close()
 	var result Result
 	if body["stream"] != true {
-		err = relayWhole(response.Body, &result, emit)
+		err = forwardWhole(response.Body, &result, emit)
 	} else {
-		err = relayStream(response.Body, started, &result, emit)
+		err = forwardStream(response.Body, started, &result, emit)
 	}
 	if ctx.Err() != nil {
 		return result, ctx.Err()
@@ -98,7 +98,7 @@ func (c *Client) Relay(ctx context.Context, request RelayRequest, emit func(Rela
 	return result, err
 }
 
-func relayWhole(body io.Reader, result *Result, emit func(RelayEvent) error) error {
+func forwardWhole(body io.Reader, result *Result, emit func(ForwardEvent) error) error {
 	data, err := io.ReadAll(io.LimitReader(body, maxResponseBytes+1))
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrIncompleteStream, err)
@@ -109,10 +109,10 @@ func relayWhole(body io.Reader, result *Result, emit func(RelayEvent) error) err
 	if _, err := result.note(data); err != nil {
 		return err
 	}
-	return emit(RelayEvent{Data: data, Visible: true})
+	return emit(ForwardEvent{Data: data, Visible: true})
 }
 
-func relayStream(body io.Reader, started time.Time, result *Result, emit func(RelayEvent) error) error {
+func forwardStream(body io.Reader, started time.Time, result *Result, emit func(ForwardEvent) error) error {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64<<10), maxEventBytes)
 	for scanner.Scan() {
@@ -129,7 +129,7 @@ func relayStream(body io.Reader, started time.Time, result *Result, emit func(Re
 		if err != nil {
 			return err
 		}
-		event := RelayEvent{Data: []byte(text), Visible: current.visible()}
+		event := ForwardEvent{Data: []byte(text), Visible: current.visible()}
 		if event.Visible && result.FirstVisibleText == nil {
 			elapsed := time.Since(started)
 			result.FirstVisibleText = &elapsed
@@ -148,8 +148,8 @@ func relayStream(body io.Reader, started time.Time, result *Result, emit func(Re
 	return ErrIncompleteStream
 }
 
-func (r *Result) note(data []byte) (relayedEvent, error) {
-	var current relayedEvent
+func (r *Result) note(data []byte) (forwardedEvent, error) {
+	var current forwardedEvent
 	if err := json.Unmarshal(data, &current); err != nil {
 		return current, fmt.Errorf("decode engine event: %w", err)
 	}

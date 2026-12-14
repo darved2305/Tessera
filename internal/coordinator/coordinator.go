@@ -51,9 +51,7 @@ type Config struct {
 	OfferTimeout        time.Duration
 	Policy              scheduler.Policy
 	LearningWindow      int
-	// Approvals reads the approved model files. It is read at start, then
-	// again at most once per heartbeat interval. Nil accepts every model.
-	Approvals func() (Approvals, error)
+	Approvals           func() (Approvals, error)
 }
 
 type Coordinator struct {
@@ -107,8 +105,6 @@ func New(config Config, logger *slog.Logger) (*Coordinator, error) {
 	}, nil
 }
 
-// refreshApprovals rereads the approved model files. A list that cannot be
-// read keeps the previous one, so a damaged edit never opens the cluster.
 func (c *Coordinator) refreshApprovals() {
 	if c.config.Approvals == nil {
 		return
@@ -131,9 +127,6 @@ func (c *Coordinator) refreshApprovals() {
 	c.assign()
 }
 
-// warnUnapproved logs the worker's unapproved models whenever they change. A
-// worker reports its model only once the engine has loaded it, usually after
-// registering. The caller holds c.mu.
 func (c *Coordinator) warnUnapproved(worker workerID) {
 	current := c.members.members[worker]
 	if current == nil {

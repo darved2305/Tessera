@@ -79,13 +79,13 @@ func (f *fakeEngine) Chat(ctx context.Context, request engine.ChatRequest, emit 
 	return result, nil
 }
 
-func (f *fakeEngine) Relay(ctx context.Context, request engine.RelayRequest, emit func(engine.RelayEvent) error) (engine.Result, error) {
+func (f *fakeEngine) Forward(ctx context.Context, request engine.ForwardRequest, emit func(engine.ForwardEvent) error) (engine.Result, error) {
 	encoded, err := json.Marshal(request.Body)
 	if err != nil {
 		return engine.Result{}, err
 	}
 	return f.Chat(ctx, engine.ChatRequest{Slot: request.Slot, Messages: []engine.Message{{Role: "raw", Content: strings.TrimSuffix(string(encoded), "]}")}}}, func(string) error {
-		return emit(engine.RelayEvent{Data: []byte("{}"), Visible: true})
+		return emit(engine.ForwardEvent{Data: []byte("{}"), Visible: true})
 	})
 }
 
@@ -469,7 +469,7 @@ func TestCodingToolConversationIsRecognizedWhenMarkersMove(t *testing.T) {
 	ask := func(messages ...any) {
 		t.Helper()
 		body := map[string]any{"system": "rules", "tools": []any{map[string]any{"name": "read"}}, "messages": messages}
-		if _, err := m.Relay(t.Context(), engine.RelayRequest{Path: engine.MessagesPath, Body: body}, func(engine.RelayEvent) error { return nil }); err != nil {
+		if _, err := m.Forward(t.Context(), engine.ForwardRequest{Path: engine.MessagesPath, Body: body}, func(engine.ForwardEvent) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}

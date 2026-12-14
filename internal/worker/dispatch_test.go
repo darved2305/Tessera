@@ -403,13 +403,13 @@ func TestRequestWaitsForARestartingWorker(t *testing.T) {
 	})
 }
 
-type relayRunner struct {
+type forwardRunner struct {
 	scriptedRunner
-	events []engine.RelayEvent
+	events []engine.ForwardEvent
 	pause  time.Duration
 }
 
-func (r *relayRunner) Relay(ctx context.Context, request engine.RelayRequest, emit func(engine.RelayEvent) error) (engine.Result, error) {
+func (r *forwardRunner) Forward(ctx context.Context, request engine.ForwardRequest, emit func(engine.ForwardEvent) error) (engine.Result, error) {
 	r.started.Add(1)
 	for _, event := range r.events {
 		if err := emit(event); err != nil {
@@ -422,8 +422,8 @@ func (r *relayRunner) Relay(ctx context.Context, request engine.RelayRequest, em
 	return engine.Result{FinishReason: "end_turn"}, nil
 }
 
-func TestRelayedRequestRetriesUntilContentIsVisible(t *testing.T) {
-	script := []engine.RelayEvent{{Data: []byte(`{"n":1}`)}, {Data: []byte(`{"n":2}`), Visible: true}, {Data: []byte(`{"n":3}`)}}
+func TestForwardedRequestRetriesUntilContentIsVisible(t *testing.T) {
+	script := []engine.ForwardEvent{{Data: []byte(`{"n":1}`)}, {Data: []byte(`{"n":2}`), Visible: true}, {Data: []byte(`{"n":3}`)}}
 	for name, test := range map[string]struct {
 		lostAfter time.Duration
 		retried   bool
@@ -434,7 +434,7 @@ func TestRelayedRequestRetriesUntilContentIsVisible(t *testing.T) {
 				c := startCluster(t, &wire)
 				defer c.stop()
 				failing.attach(wire.listener)
-				first := startWorker(t, &failing, "a", "1", running(&relayRunner{events: script, pause: time.Second}, 1))
+				first := startWorker(t, &failing, "a", "1", running(&forwardRunner{events: script, pause: time.Second}, 1))
 				c.expect(t, "a", connected)
 				var received string
 				finished := make(chan error, 1)
@@ -447,7 +447,7 @@ func TestRelayedRequestRetriesUntilContentIsVisible(t *testing.T) {
 					finished <- err
 				}()
 				synctest.Wait()
-				second := startWorker(t, &wire, "b", "1", running(&relayRunner{events: script}, 1))
+				second := startWorker(t, &wire, "b", "1", running(&forwardRunner{events: script}, 1))
 				c.expect(t, "b", connected)
 				time.Sleep(test.lostAfter)
 				failing.disconnect()
@@ -488,12 +488,12 @@ func TestWorkerLearnsItsRealSpeed(t *testing.T) {
 	})
 }
 
-func TestRelayedAnswerWithoutContentIsDelivered(t *testing.T) {
+func TestForwardedAnswerWithoutContentIsDelivered(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var wire network
 		c := startCluster(t, &wire)
 		defer c.stop()
-		w := startWorker(t, &wire, "a", "1", running(&relayRunner{events: []engine.RelayEvent{{Data: []byte(`{"start":1}`)}, {Data: []byte(`{"stop":1}`)}}}, 1))
+		w := startWorker(t, &wire, "a", "1", running(&forwardRunner{events: []engine.ForwardEvent{{Data: []byte(`{"start":1}`)}, {Data: []byte(`{"stop":1}`)}}}, 1))
 		c.expect(t, "a", connected)
 		var received string
 		_, err := c.coordinator.Generate(t.Context(), coordinator.Request{Model: "model", MaxTokens: 5, Stream: true, API: tesserav1.API_API_MESSAGES, EncodedBody: []byte(`{}`), Body: map[string]any{}},
@@ -557,8 +557,6 @@ func TestWorkerDeadlineIsReportedAsATimeout(t *testing.T) {
 	})
 }
 
-// resetRunner fails the way an engine connection can when a deadline cuts it
-// off: with an error that does not mention the deadline.
 type resetRunner struct{}
 
 func (resetRunner) Chat(ctx context.Context, _ engine.ChatRequest, emit func(string) error) (engine.Result, error) {
@@ -576,8 +574,6 @@ func TestDeadlineIsRecognisedWhateverTheEngineSays(t *testing.T) {
 		defer c.stop()
 		w := startWorker(t, &wire, "a", "1", running(resetRunner{}, 1))
 		c.expect(t, "a", connected)
-		// The deadline travels in whole milliseconds, so the worker's copy
-		// ends 0.9 ms before the client's and the worker reports first.
 		ctx, cancel := context.WithTimeout(t.Context(), 550*time.Millisecond+900*time.Microsecond)
 		defer cancel()
 		if r := ask(ctx, c, 10, true); !errors.Is(r.err, context.DeadlineExceeded) || errors.Is(r.err, coordinator.ErrInterrupted) {

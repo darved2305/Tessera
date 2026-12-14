@@ -11,9 +11,6 @@ import (
 	"unicode"
 )
 
-// modelsFolder holds one file per approved model, named by its sha256 digest
-// and holding the name it was approved under. While the folder exists only
-// those files may be served. Approving the first model creates it.
 const modelsFolder = "models"
 
 const maxModelName = 256
@@ -51,8 +48,6 @@ func RevokeModel(directory, digest string) error {
 	return nil
 }
 
-// ApprovedModels returns the approved digests with their names, and whether
-// approval is enforced at all.
 func ApprovedModels(directory string) (map[string]string, bool, error) {
 	folder := filepath.Join(directory, modelsFolder)
 	entries, err := os.ReadDir(folder)
@@ -64,7 +59,6 @@ func ApprovedModels(directory string) (map[string]string, bool, error) {
 	}
 	approved := make(map[string]string)
 	for _, entry := range entries {
-		// Unfinished writes leave temporary names that are not digests.
 		if !entry.Type().IsRegular() || !validDigest(entry.Name()) {
 			continue
 		}

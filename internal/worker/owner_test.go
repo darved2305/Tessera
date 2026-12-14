@@ -37,7 +37,6 @@ func TestParseUntil(t *testing.T) {
 }
 
 func TestParseUntilCarriesNoMonotonicReading(t *testing.T) {
-	// A monotonic reading would make comparisons ignore time spent asleep.
 	got, err := ParseUntil("1h", time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -72,9 +71,6 @@ func TestEndTimeStopsTheWorker(t *testing.T) {
 }
 
 func TestEndTimeIsCheckedAgainstTheWallClock(t *testing.T) {
-	// After the computer sleeps, timers fire late but the wall clock has
-	// moved on. A wall time already behind us must count as reached even
-	// though no timer has fired.
 	_, stop := context.WithCancelCause(t.Context())
 	end := &endTime{at: time.Now().Add(-time.Second).Round(0), stop: stop}
 	if !end.reached() {
@@ -86,7 +82,6 @@ func TestEndTimeIsCheckedAgainstTheWallClock(t *testing.T) {
 	}
 }
 
-// testHeartbeat is the heartbeat interval startCluster gives workers.
 const testHeartbeat = 2 * time.Second
 
 func TestWorkRunningPastTheEndTimeIsCut(t *testing.T) {
@@ -96,10 +91,6 @@ func TestWorkRunningPastTheEndTimeIsCut(t *testing.T) {
 		defer c.stop()
 		ctx, cancel := context.WithCancelCause(t.Context())
 		end := &endTime{at: time.Now().Add(5 * time.Second).Round(0), stop: cancel}
-		// The owner starts something heavy: the worker last measured 1,000
-		// tokens a second but now writes one a second, so the coordinator
-		// places work that cannot finish in time. Only the heartbeat check
-		// watches the end time.
 		runner := &scriptedRunner{perToken: time.Second}
 		w := startWorkerIn(t, ctx, cancel, &wire, "lent", "1", running(runner, 1), func(l *link) {
 			l.end = end
@@ -138,7 +129,6 @@ func TestWorkerAsleepPastItsEndTimeDoesNotReconnect(t *testing.T) {
 		c := startCluster(t, &wire)
 		defer c.stop()
 		ctx, cancel := context.WithCancelCause(t.Context())
-		// No timer watches the end time, as after a sleep that outlasted it.
 		w := startWorkerIn(t, ctx, cancel, &wire, "lent", "1", func(l *link) {
 			l.end = &endTime{at: time.Now().Add(10 * time.Second).Round(0), stop: cancel}
 		})
@@ -155,8 +145,6 @@ func TestWorkerAsleepPastItsEndTimeDoesNotReconnect(t *testing.T) {
 		case <-time.After(time.Minute):
 			t.Fatal("the worker kept trying to rejoin after its end time")
 		}
-		// Rejoining even briefly would open a new session, after which the
-		// worker would leave and be forgotten.
 		if last := c.workers(t)["lent"]; last == nil || last.SessionId != first.SessionId || last.State == connected {
 			t.Fatalf("the worker rejoined after its end time: %v", last)
 		}

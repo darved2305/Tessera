@@ -76,12 +76,11 @@ func (API) EnumDescriptor() ([]byte, []int) {
 type Outcome int32
 
 const (
-	Outcome_OUTCOME_UNSPECIFIED Outcome = 0
-	Outcome_OUTCOME_COMPLETED   Outcome = 1
-	Outcome_OUTCOME_REJECTED    Outcome = 2
-	Outcome_OUTCOME_INVALID     Outcome = 3
-	Outcome_OUTCOME_FAILED      Outcome = 4
-	// The request's own deadline passed while the worker ran it.
+	Outcome_OUTCOME_UNSPECIFIED       Outcome = 0
+	Outcome_OUTCOME_COMPLETED         Outcome = 1
+	Outcome_OUTCOME_REJECTED          Outcome = 2
+	Outcome_OUTCOME_INVALID           Outcome = 3
+	Outcome_OUTCOME_FAILED            Outcome = 4
 	Outcome_OUTCOME_DEADLINE_EXCEEDED Outcome = 5
 )
 
@@ -1605,11 +1604,9 @@ type WorkerStatus struct {
 	AvailableMemoryBytes *uint64                `protobuf:"varint,6,opt,name=available_memory_bytes,json=availableMemoryBytes,proto3,oneof" json:"available_memory_bytes,omitempty"`
 	MemoryPressure       string                 `protobuf:"bytes,7,opt,name=memory_pressure,json=memoryPressure,proto3" json:"memory_pressure,omitempty"`
 	Speeds               []*Speed               `protobuf:"bytes,8,rep,name=speeds,proto3" json:"speeds,omitempty"`
-	// Time left before the owner wants the machine back, measured when the
-	// message is sent. Absent when the worker has no end time.
-	LeavesInMs    *uint64 `protobuf:"varint,9,opt,name=leaves_in_ms,json=leavesInMs,proto3,oneof" json:"leaves_in_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	LeavesInMs           *uint64                `protobuf:"varint,9,opt,name=leaves_in_ms,json=leavesInMs,proto3,oneof" json:"leaves_in_ms,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *WorkerStatus) Reset() {
@@ -1942,11 +1939,9 @@ type Worker struct {
 	LastHeartbeatAgeMs uint64                 `protobuf:"varint,9,opt,name=last_heartbeat_age_ms,json=lastHeartbeatAgeMs,proto3" json:"last_heartbeat_age_ms,omitempty"`
 	SessionAgeMs       uint64                 `protobuf:"varint,10,opt,name=session_age_ms,json=sessionAgeMs,proto3" json:"session_age_ms,omitempty"`
 	ReservedSlots      uint32                 `protobuf:"varint,11,opt,name=reserved_slots,json=reservedSlots,proto3" json:"reserved_slots,omitempty"`
-	// Models the worker serves that the coordinator has not approved. The
-	// worker receives no requests for them.
-	UnapprovedModels []string `protobuf:"bytes,12,rep,name=unapproved_models,json=unapprovedModels,proto3" json:"unapproved_models,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	UnapprovedModels   []string               `protobuf:"bytes,12,rep,name=unapproved_models,json=unapprovedModels,proto3" json:"unapproved_models,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Worker) Reset() {

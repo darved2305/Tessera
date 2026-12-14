@@ -1,5 +1,3 @@
-// Package batch sends a file of requests through the Tessera API, each under
-// its own ID, retries what can recover, and accounts for every ID.
 package batch
 
 import (
@@ -21,10 +19,8 @@ import (
 	"time"
 )
 
-// Paths a batch may call. They match the coordinator's API.
 var Paths = []string{"/v1/chat/completions", "/v1/messages", "/v1/messages/count_tokens"}
 
-// Item is one line of the input, in the OpenAI batch format.
 type Item struct {
 	CustomID string          `json:"custom_id"`
 	Method   string          `json:"method"`
@@ -32,8 +28,6 @@ type Item struct {
 	Body     json.RawMessage `json:"body"`
 }
 
-// Fingerprint identifies exactly what is asked, so an answer is never taken
-// for the answer to a different request under the same ID.
 func (item Item) Fingerprint() string {
 	sum := sha256.Sum256([]byte(item.URL + "\n" + string(item.Body)))
 	return hex.EncodeToString(sum[:])
@@ -47,10 +41,8 @@ func (item Item) model() string {
 	return body.Model
 }
 
-// Outcome is one line of the output. Every ID gets exactly one per run.
 type Outcome struct {
-	CustomID string `json:"custom_id"`
-	// Run names the batch and Request is the request's fingerprint.
+	CustomID   string    `json:"custom_id"`
 	Run        string    `json:"run"`
 	Request    string    `json:"request_sha256"`
 	Response   *Response `json:"response,omitempty"`
@@ -75,13 +67,10 @@ type Failure struct {
 	Message string `json:"message"`
 }
 
-// Succeeded reports whether the outcome is a final answer.
 func (o Outcome) Succeeded() bool {
 	return o.Response != nil && o.Response.StatusCode >= 200 && o.Response.StatusCode < 300
 }
 
-// Read parses and checks the whole input before anything is sent, so a bad
-// line never leaves a batch half run.
 func Read(input io.Reader) ([]Item, error) {
 	var items []Item
 	seen := make(map[string]int)
@@ -144,25 +133,16 @@ func (item Item) check() error {
 }
 
 type Config struct {
-	API string
-	Key string
-	// Run keeps this batch's requests apart from another batch that happens
-	// to use the same IDs.
-	Run    string
-	Client *http.Client
-	// Deadline is when unanswered items give up. Zero means never.
-	Deadline time.Time
-	// RetryBase and RetryMax shape the wait between tries when the server
-	// does not say how long to wait.
-	RetryBase time.Duration
-	RetryMax  time.Duration
-	// Concurrency caps requests in flight. Zero learns the cap from the
-	// coordinator: when it answers that its queue is full, fewer are sent.
+	API         string
+	Key         string
+	Run         string
+	Client      *http.Client
+	Deadline    time.Time
+	RetryBase   time.Duration
+	RetryMax    time.Duration
 	Concurrency int
 }
 
-// Run sends every item and calls record once per item with
-// its final outcome. Items still unanswered at the deadline fail.
 func Run(ctx context.Context, cfg Config, items []Item, record func(Outcome) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -200,11 +180,6 @@ func Run(ctx context.Context, cfg Config, items []Item, record func(Outcome) err
 	return firstErr
 }
 
-// send tries an item until it has a final answer or the deadline passes. It
-// holds a place in the window only while a try is in flight, so a request
-// waiting to retry leaves room for the others. Tries counts the batch's own
-// tries: Go's HTTP client may also resend a request carrying an
-// Idempotency-Key once when its connection drops before any answer.
 func send(ctx context.Context, cfg Config, item Item, limit *window) Outcome {
 	started := time.Now()
 	outcome := Outcome{CustomID: item.CustomID, Run: cfg.Run, Request: item.Fingerprint()}
@@ -234,8 +209,6 @@ func send(ctx context.Context, cfg Config, item Item, limit *window) Outcome {
 		} else {
 			failure.Code, failure.Message = strconv.Itoa(response.StatusCode), summary(response.Body)
 		}
-		// A try cut short by the deadline says nothing new; keep the last
-		// real reason.
 		if err != nil && ctx.Err() != nil && outcome.Error != nil {
 			failure = outcome.Error
 		}
@@ -252,8 +225,6 @@ func send(ctx context.Context, cfg Config, item Item, limit *window) Outcome {
 	}
 }
 
-// key lets the coordinator recognize a request it has already answered. It
-// covers the request itself, so one corrected after a failure is a new one.
 func (cfg Config) key(item Item) string {
 	sum := sha256.Sum256([]byte(cfg.Run + "\n" + item.CustomID + "\n" + item.Fingerprint()))
 	return hex.EncodeToString(sum[:])
@@ -297,8 +268,6 @@ func try(ctx context.Context, cfg Config, item Item) (*Response, time.Duration, 
 	return response, wait, nil
 }
 
-// retryable is true for answers that a later try can change: an overloaded
-// or unavailable cluster, a lost worker or a request that ran out of time.
 func retryable(status int) bool {
 	switch status {
 	case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway,
@@ -325,12 +294,6 @@ func summary(body json.RawMessage) string {
 	return string(body)
 }
 
-// window bounds requests in flight the way TCP bounds data in flight. With no
-// fixed cap it starts with one request and adds one per answer, doubling each
-// round, until the coordinator first says its queue is full. Then it halves,
-// and from there grows by one per full window of answers, so it settles just
-// under what the coordinator accepts and a passing rush does not slow the
-// rest of the batch for good.
 type window struct {
 	mu        sync.Mutex
 	changed   chan struct{}
@@ -375,7 +338,6 @@ func (w *window) release() {
 	w.changed = make(chan struct{})
 }
 
-// shrink halves what was in flight when the queue filled.
 func (w *window) shrink() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -386,7 +348,6 @@ func (w *window) shrink() {
 	}
 }
 
-// grow raises the cap by one once a full window of requests was answered.
 func (w *window) grow() {
 	w.mu.Lock()
 	defer w.mu.Unlock()

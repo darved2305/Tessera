@@ -163,7 +163,7 @@ func (m *membership) heartbeat(now time.Time, worker workerID, session sessionID
 	current.noteCutoff(now)
 	m.noteModels(now, heartbeat.Status.GetModels())
 	current.refreshMemory(heartbeat.RememberedConversations)
-	current.reconcile(heartbeat.ActiveAttempts)
+	current.dropUnreported(heartbeat.ActiveAttempts)
 	return nil
 }
 

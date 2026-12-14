@@ -21,8 +21,6 @@ var testHome string
 
 const runAsTessera = "TESSERA_TEST_RUN_MAIN"
 
-// childGrace is left before the test deadline for children to be stopped and
-// for the test to report which command hung.
 const childGrace = 5 * time.Second
 
 func TestMain(m *testing.M) {
@@ -38,9 +36,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// tesseraCommand runs the test binary as tessera. The child is stopped when
-// the test ends and shortly before the test deadline, so a hung command fails
-// its test instead of outliving go test's timeout.
 func tesseraCommand(t *testing.T, args ...string) *exec.Cmd {
 	ctx := t.Context()
 	if deadline, ok := t.Deadline(); ok {

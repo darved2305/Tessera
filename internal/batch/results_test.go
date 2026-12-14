@@ -13,8 +13,6 @@ import (
 	"testing"
 )
 
-// answering gives every request a different answer, the way a coordinator
-// that has forgotten earlier ones would.
 func answering(t *testing.T, keys *[]string) http.Handler {
 	count := 0
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -25,7 +23,6 @@ func answering(t *testing.T, keys *[]string) http.Handler {
 	})
 }
 
-// complete runs every pending request and returns the keys it sent.
 func complete(t *testing.T, path string, work []Item) []string {
 	t.Helper()
 	results, err := OpenResults(path, work)
@@ -81,12 +78,10 @@ func TestResumeAtEveryPlaceTheLastLineCanBeCut(t *testing.T) {
 	for cut := start; cut <= len(whole); cut++ {
 		path := write(t, whole[:cut])
 		keys := complete(t, path, work)
-		// With only its newline missing, the last answer is whole.
 		lost := cut < len(whole)-1
 		if lost && len(keys) != 1 || !lost && len(keys) != 0 {
 			t.Fatalf("cut at byte %d of %d: %d requests were sent again", cut-start, len(whole)-start, len(keys))
 		}
-		// The coordinator must be able to recognize the request it answered.
 		if lost && keys[0] != (Config{Run: last.Run}).key(work[2]) {
 			t.Fatalf("cut at byte %d: the request was sent again under another key", cut-start)
 		}
@@ -168,7 +163,6 @@ func TestResultsThatDoNotFitAreRefusedUntouched(t *testing.T) {
 	}
 }
 
-// A refused request can be corrected, or dropped, and the batch resumed.
 func TestAFailedRequestMayBeCorrected(t *testing.T) {
 	work := items(t, 2)
 	path := filepath.Join(t.TempDir(), "results.jsonl")
@@ -249,7 +243,6 @@ func TestRunsKeepTheirRequestsApart(t *testing.T) {
 	if len(slices.Compact(all)) != 4 {
 		t.Fatalf("two batches shared keys: %v and %v", first, second)
 	}
-	// Asking the same thing under two IDs wants two answers.
 	twin := work[0]
 	twin.CustomID = "twin"
 	if cfg := (Config{Run: "r"}); cfg.key(work[0]) == cfg.key(twin) {

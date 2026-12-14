@@ -25,7 +25,6 @@ func startKeeping(t *testing.T, generate fakeGenerator, limit int) *httptest.Ser
 	return server
 }
 
-// counting answers with a different text each time, so a replay is visible.
 func counting(calls *atomic.Int32) fakeGenerator {
 	return func(_ context.Context, request coordinator.Request, _ coordinator.Emit) (coordinator.Answer, error) {
 		n := calls.Add(1)

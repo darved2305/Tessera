@@ -29,7 +29,7 @@ Usage:
   tessera status [flags]            list the workers in a cluster
   tessera token create --id NAME    issue a worker token, also revoke and list
   tessera model approve FILE        allow workers to serve a model file, also revoke and list
-  tessera batch --input FILE        send a file of requests, each answered once, and account for all
+  tessera batch --input FILE        send a file of requests, each answered once, and report on all
   tessera version                   print the source revision and platform
 
 Run tessera COMMAND --help for the flags of a command.
@@ -123,9 +123,6 @@ func parseFlags(flags *flag.FlagSet, cfg *config.Config, args []string) error {
 	return flags.Parse(args)
 }
 
-// flagsFirst moves flags ahead of other arguments, so a command such as
-// "model approve FILE --state-dir DIR" reads the same as the flags-first form.
-// Everything after "--" stays in place.
 func flagsFirst(flags *flag.FlagSet, args []string) []string {
 	var named, positional []string
 	for i := 0; i < len(args); i++ {

@@ -252,12 +252,12 @@ func (e *executor) run(ctx context.Context, client tesserav1.WorkerServiceClient
 	return nil
 }
 
-type relayer interface {
-	Relay(ctx context.Context, request engine.RelayRequest, emit func(engine.RelayEvent) error) (engine.Result, error)
+type forwarder interface {
+	Forward(ctx context.Context, request engine.ForwardRequest, emit func(engine.ForwardEvent) error) (engine.Result, error)
 }
 
 func passThrough(ctx context.Context, runner chatRunner, start *tesserav1.Start, send func(*tesserav1.Output) error) (engine.Result, error) {
-	relay, supported := runner.(relayer)
+	forward, supported := runner.(forwarder)
 	if !supported {
 		return engine.Result{}, &engine.StatusError{Status: http.StatusBadRequest, Message: "this worker does not support this kind of request"}
 	}
@@ -270,7 +270,7 @@ func passThrough(ctx context.Context, runner chatRunner, start *tesserav1.Start,
 		tesserav1.API_API_MESSAGES:     engine.MessagesPath,
 		tesserav1.API_API_COUNT_TOKENS: engine.CountTokensPath,
 	}[start.Api]
-	return relay.Relay(ctx, engine.RelayRequest{Path: path, Body: body}, func(event engine.RelayEvent) error {
+	return forward.Forward(ctx, engine.ForwardRequest{Path: path, Body: body}, func(event engine.ForwardEvent) error {
 		return send(&tesserav1.Output{Event: event.Data, Visible: event.Visible})
 	})
 }
@@ -287,9 +287,6 @@ func chatRequest(start *tesserav1.Start) engine.ChatRequest {
 	return request
 }
 
-// describeResult reports how an attempt ended. stopped is why the attempt's
-// context ended, if it did: an engine error caused by the request's own
-// deadline is reported as that deadline, whatever the engine called it.
 func describeResult(result engine.Result, err, stopped error) *tesserav1.Finished {
 	if err == nil {
 		timings := result.Timings

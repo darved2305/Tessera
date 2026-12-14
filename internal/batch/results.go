@@ -14,24 +14,16 @@ import (
 	"syscall"
 )
 
-// Saved is what a results file holds for one batch. Every line in it has been
-// checked against the request it says it answers.
 type Saved struct {
-	// Answered holds the IDs with a final answer, Failed those without one.
 	Answered map[string]bool
 	Failed   map[string]bool
-	// Models lists, for each model name requested, the files that answered.
-	Models map[string][]string
+	Models   map[string][]string
 
 	run  string
-	size int64  // where the last whole line ends
-	tail []byte // what follows it, when the file does not end in a newline
+	size int64
+	tail []byte
 }
 
-// check reads a results file and refuses one that does not belong to these
-// requests: an answer to a request that has since changed, an answer to a
-// request that is not in the batch, a second answer, or a damaged line. Only
-// a last line cut short is allowed, because that is what a crash leaves.
 func check(input io.Reader, items []Item) (*Saved, error) {
 	saved := &Saved{Answered: map[string]bool{}, Failed: map[string]bool{}, Models: map[string][]string{}}
 	wanted := make(map[string]Item, len(items))
@@ -56,7 +48,6 @@ func check(input io.Reader, items []Item) (*Saved, error) {
 			saved.run = outcome.Run
 			switch item, found := wanted[outcome.CustomID]; {
 			case !outcome.Succeeded():
-				// One taken out of the batch after it failed is of no interest.
 				if found {
 					saved.Failed[outcome.CustomID] = true
 				}
@@ -110,8 +101,6 @@ func parseOutcome(line []byte) (Outcome, error) {
 	return outcome, nil
 }
 
-// cutShort reports whether a line is the beginning of an outcome as Record
-// writes it, and not some other damage.
 func cutShort(line []byte) bool {
 	const opening = `{"custom_id":"`
 	if len(line) == 0 || !strings.HasPrefix(string(line), opening) && !strings.HasPrefix(opening, string(line)) {
@@ -121,14 +110,9 @@ func cutShort(line []byte) bool {
 	return errors.Is(json.NewDecoder(bytes.NewReader(line)).Decode(&value), io.ErrUnexpectedEOF)
 }
 
-// Results is an open results file. One process at a time may hold it.
 type Results struct {
-	// Saved is what the file held when it was opened.
-	Saved *Saved
-	// Run names this batch's requests to the coordinator. A resumed batch
-	// keeps its run, so an answer the file just missed is not worked out twice.
-	Run string
-	// Repaired is true when the last line was cut short and has been removed.
+	Saved    *Saved
+	Run      string
 	Repaired bool
 
 	file   *os.File
@@ -136,8 +120,6 @@ type Results struct {
 	broken error
 }
 
-// OpenResults opens or creates the results of a batch and checks what is
-// already there. The file is left as it was unless every check passes.
 func OpenResults(path string, items []Item) (*Results, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
 	if err != nil {
@@ -157,8 +139,6 @@ func (r *Results) resume() error {
 	} else if !info.Mode().IsRegular() {
 		return errors.New("the results must be a regular file")
 	}
-	// Two runs sharing a file would answer everything twice, and one could
-	// remove a line the other is still writing.
 	if err := syscall.Flock(int(r.file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
 		return errors.New("another batch is writing to this results file")
 	} else if err != nil {
@@ -179,13 +159,12 @@ func (r *Results) resume() error {
 			return fmt.Errorf("remove the result that was cut short: %w", err)
 		}
 		r.Repaired = true
-	default: // whole, but for its newline
+	default:
 		return r.append(nil)
 	}
 	return nil
 }
 
-// Check reads the file again from the start.
 func (r *Results) Check() (*Saved, error) {
 	info, err := r.file.Stat()
 	if err != nil {
@@ -194,13 +173,10 @@ func (r *Results) Check() (*Saved, error) {
 	return check(io.NewSectionReader(r.file, 0, info.Size()), r.items)
 }
 
-// Pending lists the requests that still need an answer.
 func (r *Results) Pending() []Item {
 	return slices.DeleteFunc(slices.Clone(r.items), func(item Item) bool { return r.Saved.Answered[item.CustomID] })
 }
 
-// Record adds one outcome. After a write fails it accepts nothing more, so
-// nothing lands behind a line cut short. Calls must not overlap.
 func (r *Results) Record(outcome Outcome) error {
 	line, err := json.Marshal(outcome)
 	if err != nil {
@@ -219,7 +195,6 @@ func (r *Results) append(line []byte) error {
 	return r.broken
 }
 
-// Close saves the file to disk and lets another run have it.
 func (r *Results) Close() error {
 	if err := errors.Join(r.file.Sync(), r.file.Close()); err != nil {
 		return fmt.Errorf("save results: %w", err)

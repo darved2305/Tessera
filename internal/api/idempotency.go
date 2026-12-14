@@ -17,12 +17,6 @@ const (
 	maxKeyBytes       = 255
 )
 
-// results remembers finished answers by idempotency key, so a request sent
-// again, after a dropped connection or by a batch retrying, is answered once.
-// A duplicate that arrives while the first is running waits for it. Only
-// successful answers are kept: after a failure the same key runs again. The
-// store is bounded by bytes and by age and lives in memory, so a coordinator
-// restart forgets it.
 type results struct {
 	mu       sync.Mutex
 	limit    int
@@ -45,7 +39,6 @@ type result struct {
 	body   []byte
 }
 
-// size is the memory an entry holds: its key, body and headers.
 func (r *result) size() int {
 	total := len(r.key) + len(r.body)
 	for name, values := range r.header {
@@ -60,8 +53,6 @@ func newResults(limitBytes int, maxAge time.Duration) *results {
 	return &results{limit: limitBytes, maxAge: maxAge, byKey: make(map[string]*result), now: time.Now}
 }
 
-// claim returns the entry for a key. owner is true when the caller must run
-// the request. A key used before for a different request is refused.
 func (s *results) claim(key string, fingerprint [sha256.Size]byte) (current *result, owner, conflict bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -77,7 +68,6 @@ func (s *results) claim(key string, fingerprint [sha256.Size]byte) (current *res
 	return current, true, false
 }
 
-// settle records how the owner's request ended and releases waiters.
 func (s *results) settle(current *result, status int, header http.Header, body []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -116,7 +106,6 @@ func validKey(key string) bool {
 	return key != "" && len(key) <= maxKeyBytes && !strings.ContainsFunc(key, func(r rune) bool { return r < 0x21 || r > 0x7e })
 }
 
-// idempotent answers a request carrying an Idempotency-Key at most once.
 func (a *API) idempotent(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get(idempotencyHeader)
@@ -164,7 +153,6 @@ func (a *API) idempotent(next http.HandlerFunc) http.HandlerFunc {
 				replay(w, current, true)
 				return
 			}
-			// The first request failed and was forgotten; this one runs again.
 		}
 	}
 }
@@ -180,9 +168,6 @@ func replay(w http.ResponseWriter, current *result, replayed bool) {
 	w.Write(current.body)
 }
 
-// recorder keeps a whole non-streaming answer so it can be stored and sent.
-// Flushing does nothing, so nothing reaches the client before the answer is
-// complete. Deadlines still apply to the real connection.
 type recorder struct {
 	http.ResponseWriter
 	header  http.Header
@@ -199,9 +184,6 @@ func (r *recorder) WriteHeader(status int) {
 	}
 }
 
-// Write keeps the answer. The coordinator already bounds the size of a
-// non-streaming answer, and the store decides whether it is small enough to
-// keep.
 func (r *recorder) Write(content []byte) (int, error) {
 	r.written = true
 	return r.body.Write(content)

@@ -31,7 +31,7 @@ func items(t *testing.T, count int) []Item {
 }
 
 func TestReadChecksTheWholeFile(t *testing.T) {
-	good := line("a") + "\n\n" + line("b") // blank line, no final newline
+	good := line("a") + "\n\n" + line("b")
 	if read, err := Read(strings.NewReader(good)); err != nil || len(read) != 2 {
 		t.Fatalf("got %d items, %v", len(read), err)
 	}
@@ -56,8 +56,6 @@ func TestReadChecksTheWholeFile(t *testing.T) {
 	}
 }
 
-// flaky fails each ID's first tries in turn with every kind of recoverable
-// failure, and remembers the keys it saw.
 type flaky struct {
 	mu       sync.Mutex
 	tries    map[string]int
@@ -146,9 +144,6 @@ func TestEveryRequestGetsOneOutcomeThroughFailures(t *testing.T) {
 		if wantTries == 0 {
 			wantTries = 1
 		}
-		// Go's client resends a keyed request once itself when the
-		// connection drops, so a dropped request takes one to three of the
-		// batch's own tries; the server must see all three.
 		if last == '3' {
 			server.mu.Lock()
 			seen := server.tries[item.CustomID]
@@ -251,8 +246,6 @@ func TestDeadlineKeepsTheRealReason(t *testing.T) {
 		}
 	})
 	got := run(t, stuck, Config{Deadline: time.Now().Add(300 * time.Millisecond)}, items(t, 1))
-	// Cleanups run last first, so this frees the handler before the server
-	// closes.
 	t.Cleanup(func() { close(release) })
 	outcome := got["q-000"][0]
 	if outcome.Error == nil || !strings.Contains(outcome.Error.Message, "no connected worker") || outcome.Tries != 2 {

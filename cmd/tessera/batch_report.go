@@ -64,8 +64,6 @@ func summarize(items []batch.Item, skipped int, outcomes []batch.Outcome, wall t
 	return r
 }
 
-// check confirms against the results file, read again from disk, that every
-// request in the batch has one final answer.
 func (r *batchReport) check(items []batch.Item, saved *batch.Saved) {
 	answered := 0
 	for _, item := range items {
@@ -112,14 +110,13 @@ func (r *batchReport) String() string {
 	}
 	fmt.Fprintf(&text, "Took %s.\n", r.wall.Round(100*time.Millisecond))
 	if r.problem != "" {
-		fmt.Fprintf(&text, "Accounting failed: %s.\n", r.problem)
+		fmt.Fprintf(&text, "The count does not match: %s.\n", r.problem)
 	} else if r.failed == 0 && r.missing == 0 {
 		fmt.Fprintf(&text, "Every request has exactly one answer.\n")
 	}
 	return text.String()
 }
 
-// millisecondSpread describes milliseconds by their median, 95th percentile and maximum.
 func millisecondSpread(values []int64) string {
 	if len(values) == 0 {
 		return "none"

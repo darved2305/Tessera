@@ -58,17 +58,17 @@ func OfBody(body map[string]any) []Boundary {
 	var boundaries []Boundary
 	for _, part := range []string{"tools", "system"} {
 		if value := body[part]; value != nil {
-			boundaries = append(boundaries, chain.Add(part, canonical(value)))
+			boundaries = append(boundaries, chain.Add(part, encode(value)))
 		}
 	}
 	messages, _ := body["messages"].([]any)
 	for _, message := range messages {
-		boundaries = append(boundaries, chain.Add("message", canonical(message)))
+		boundaries = append(boundaries, chain.Add("message", encode(message)))
 	}
 	return boundaries
 }
 
-func canonical(value any) string {
+func encode(value any) string {
 	encoded, err := json.Marshal(withoutMarkers(value))
 	if err != nil {
 		return fmt.Sprint(value)

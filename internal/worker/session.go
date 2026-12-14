@@ -35,7 +35,6 @@ type link struct {
 	end         *endTime
 }
 
-// status is what the worker reports now, with the time left before its end.
 func (l *link) status() *tesserav1.WorkerStatus {
 	refreshMemory(l.board)
 	return l.end.report(l.board.snapshot())

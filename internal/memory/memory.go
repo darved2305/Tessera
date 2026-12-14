@@ -18,7 +18,7 @@ import (
 
 type Engine interface {
 	Chat(ctx context.Context, request engine.ChatRequest, emit func(string) error) (engine.Result, error)
-	Relay(ctx context.Context, request engine.RelayRequest, emit func(engine.RelayEvent) error) (engine.Result, error)
+	Forward(ctx context.Context, request engine.ForwardRequest, emit func(engine.ForwardEvent) error) (engine.Result, error)
 	SaveSlot(ctx context.Context, slot int, file string) error
 	RestoreSlot(ctx context.Context, slot int, file string) error
 }
@@ -98,14 +98,14 @@ func (m *Memory) Chat(ctx context.Context, request engine.ChatRequest, emit func
 	})
 }
 
-func (m *Memory) Relay(ctx context.Context, request engine.RelayRequest, emit func(engine.RelayEvent) error) (engine.Result, error) {
+func (m *Memory) Forward(ctx context.Context, request engine.ForwardRequest, emit func(engine.ForwardEvent) error) (engine.Result, error) {
 	if request.Path == engine.CountTokensPath {
-		return m.engine.Relay(ctx, request, emit)
+		return m.engine.Forward(ctx, request, emit)
 	}
 	boundaries := prefix.OfBody(request.Body)
 	return m.inSlot(ctx, boundaries, func(chosen *int) (engine.Result, prefix.Boundary, error) {
 		request.Slot = chosen
-		result, err := m.engine.Relay(ctx, request, emit)
+		result, err := m.engine.Forward(ctx, request, emit)
 		unknown := prefix.Boundary{Key: prefix.Key([]byte(rand.Text())[:prefix.KeyBytes])}
 		if len(boundaries) > 0 {
 			unknown.Bytes = boundaries[len(boundaries)-1].Bytes

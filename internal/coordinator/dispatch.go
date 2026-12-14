@@ -56,12 +56,9 @@ type Answer struct {
 	Reasoning string
 	Event     []byte
 	Worker    string
-	// Model is the sha256 of the file that answered.
-	Model    string
-	Attempts int
-	Finished *tesserav1.Finished
-	// Queued is the time spent waiting for a worker over every attempt, and
-	// Predicted what the scheduler expected the final attempt to take.
+	Model     string
+	Attempts  int
+	Finished  *tesserav1.Finished
 	Queued    time.Duration
 	Predicted time.Duration
 }
@@ -114,7 +111,7 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 		}
 		started := time.Now()
 		queued += started.Sub(arrived)
-		answer, err := c.relay(ctx, current, request, func(output *tesserav1.Output) error {
+		answer, err := c.forward(ctx, current, request, func(output *tesserav1.Output) error {
 			return emit(string(current.worker), number, output)
 		})
 		answer.Worker, answer.Model, answer.Attempts = string(current.worker), digest, number
@@ -231,7 +228,7 @@ func (c *Coordinator) assign() {
 	})
 }
 
-func (c *Coordinator) relay(ctx context.Context, current *attempt, request Request, emit func(*tesserav1.Output) error) (Answer, error) {
+func (c *Coordinator) forward(ctx context.Context, current *attempt, request Request, emit func(*tesserav1.Output) error) (Answer, error) {
 	defer c.finishAttempt(current, errCallerDone)
 	start := &tesserav1.Start{Messages: request.Messages, MaxTokens: request.MaxTokens, Temperature: request.Temperature, Api: request.API, Body: request.EncodedBody}
 	if deadline, ok := ctx.Deadline(); ok {
@@ -257,8 +254,6 @@ func (c *Coordinator) relay(ctx context.Context, current *attempt, request Reque
 		}
 		if finished := message.GetFinished(); finished != nil {
 			if finished.Outcome == tesserav1.Outcome_OUTCOME_DEADLINE_EXCEEDED {
-				// The worker held the same deadline as the client and noticed
-				// first. Retrying cannot help a deadline that has passed.
 				return Answer{}, context.DeadlineExceeded
 			}
 			if err := outcomeError(finished); err != nil {
@@ -457,8 +452,6 @@ func (c *Coordinator) collect(stream grpc.BidiStreamingServer[tesserav1.RunReque
 	}
 }
 
-// models lists what connected workers serve, only approved files unless
-// every file is wanted.
 func (m *membership) models(includeUnapproved bool) []*tesserav1.Model {
 	var models []*tesserav1.Model
 	for _, current := range m.members {
@@ -613,7 +606,7 @@ func (m *member) failedSinceHeartbeat(failures map[sessionID]time.Time) bool {
 	return found && !m.lastHeartbeat.After(failed)
 }
 
-func (m *member) reconcile(reported []string) {
+func (m *member) dropUnreported(reported []string) {
 	for id, current := range m.attempts {
 		if current.ended && !slices.Contains(reported, string(id)) {
 			delete(m.attempts, id)

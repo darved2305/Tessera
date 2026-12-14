@@ -9,14 +9,8 @@ import (
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 )
 
-// errEndTime ends a worker when its owner wants the machine back.
 var errEndTime = errors.New("the owner's end time was reached")
 
-// ParseUntil reads when the owner wants the machine back: a clock time such
-// as 18:00, meaning the next time the clock shows it, a length of time such
-// as 90m, or an RFC 3339 time. The result carries no monotonic reading, so it
-// is always compared with the wall clock, which keeps running while the
-// computer sleeps.
 func ParseUntil(value string, now time.Time) (time.Time, error) {
 	now = now.Round(0)
 	if length, err := time.ParseDuration(value); err == nil {
@@ -45,10 +39,6 @@ func ParseUntil(value string, now time.Time) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("--until %q must be a clock time such as 18:00, a length such as 90m, or an RFC 3339 time", value)
 }
 
-// endTime stops the worker at the owner's end time. Timers count time the
-// computer was awake, so after a sleep the timer may fire late. reached
-// checks the wall clock and is also called on every heartbeat and before
-// every connection.
 type endTime struct {
 	at   time.Time
 	stop context.CancelCauseFunc
@@ -81,7 +71,6 @@ func (e *endTime) reached() bool {
 	return true
 }
 
-// report adds the time left to a status about to be sent.
 func (e *endTime) report(status *tesserav1.WorkerStatus) *tesserav1.WorkerStatus {
 	if e == nil {
 		return status

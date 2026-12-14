@@ -582,8 +582,6 @@ func TestWorkerGivesTheMachineBackAtItsEndTime(t *testing.T) {
 		t.Fatalf("the worker reported %v left of an %v loan", worker.Status.LeavesInMs, loan)
 	}
 
-	// 1,000 tokens at 50 a second take 20 seconds, past the end time, so the
-	// request waits for another worker instead.
 	long := make(chan answered, 1)
 	go func() { long <- ask(t, address, 1000) }()
 	if short := ask(t, address, 5); short.status != http.StatusOK || short.worker != "lent" {
@@ -629,8 +627,6 @@ func TestWorkerAsleepPastItsEndTimeDoesNotReturn(t *testing.T) {
 	if worker := awaitWorker(t, address, "lent", "not back", func(*tesserav1.Worker) bool { return true }); worker != nil && worker.State == tesserav1.SessionState_SESSION_STATE_CONNECTED {
 		t.Fatalf("a worker woken after its end time joined again: %v", worker)
 	}
-	// No worker is left, so the request would wait for the queue timeout.
-	// Waiting a few heartbeats is enough to see nothing serve it.
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	if response, err := askAPIContext(ctx, t, address, "simulated", "one", 1, false); err == nil {
@@ -730,8 +726,6 @@ func (b *syncBuffer) String() string {
 	return b.text.String()
 }
 
-// demoBatch writes 100 requests with fixed IDs, mixed answer lengths and a
-// group sharing a long opening, as in the product demo.
 func demoBatch(t *testing.T, model string) string {
 	t.Helper()
 	shared := strings.Repeat("You are reviewing a long shared document. ", 40)
@@ -793,7 +787,6 @@ func TestBatchSurvivesLosingAWorker(t *testing.T) {
 	finished := make(chan error, 1)
 	go func() { finished <- run.Wait() }()
 
-	// Kill the worker while it holds requests, then bring in a replacement.
 	awaitWorker(t, address, "doomed", "busy", func(w *tesserav1.Worker) bool { return w != nil && w.ReservedSlots > 0 })
 	doomed.signal(t, syscall.SIGKILL)
 	replacement := join("replacement")
@@ -830,7 +823,6 @@ func TestBatchSurvivesLosingAWorker(t *testing.T) {
 	}
 	t.Logf("answered by %v, %d moved after the loss\n%s", byWorker, retried, report)
 
-	// A rerun sends nothing: every ID already has its answer.
 	again, err := tesseraCommand(t, "batch", "--input", input, "--output", output, "--api", "http://"+api.(string), "--api-key-file", stateOf(address)+"/api.key").CombinedOutput()
 	if err != nil || !strings.Contains(string(again), "0 answered now, 100 already answered earlier") {
 		t.Fatalf("rerun: %v: %s", err, again)
@@ -844,8 +836,6 @@ func TestBatchSurvivesLosingAWorker(t *testing.T) {
 	}
 }
 
-// A batch killed while it writes is resumed, its requests may not change
-// under it, and another batch may use the same IDs.
 func TestBatchResumesAfterItIsKilled(t *testing.T) {
 	coordinator, address := startCoordinator(t, "127.0.0.1:0")
 	worker := startProcess(t, nil, "join", "--simulate", "--simulated-output-rate", "400", "--slots", "2", "--coordinator", address,
@@ -878,7 +868,6 @@ func TestBatchResumesAfterItIsKilled(t *testing.T) {
 			t.Fatal(err)
 		}
 		run.Wait()
-		// A kill rarely lands inside a write, so cut the last line as well.
 		content := saved(output)
 		if err := os.WriteFile(output, content[:len(content)-1-kill], 0o600); err != nil {
 			t.Fatal(err)
@@ -909,7 +898,6 @@ func TestBatchResumesAfterItIsKilled(t *testing.T) {
 	if !bytes.Equal(before, saved(output)) {
 		t.Fatal("a refused batch changed the results")
 	}
-	// The same IDs with a different request are a new batch, not a conflict.
 	if report, err := command(changed, filepath.Join(t.TempDir(), "other.jsonl")).CombinedOutput(); err != nil || !strings.Contains(string(report), "100 answered now") || !strings.Contains(string(report), ", 0 answers came back from an earlier try") {
 		t.Fatalf("another batch with the same IDs: %v: %s", err, report)
 	}

@@ -74,8 +74,6 @@ func TestEndTimeFollowsTheLatestHeartbeat(t *testing.T) {
 	if placeAt(m, start, question(2000)) != nil {
 		t.Fatal("a 20 second answer was placed on a worker leaving in 5 seconds")
 	}
-	// The owner extends the loan. The new time left counts from when the
-	// coordinator heard it, whatever the worker's clock says.
 	if err := m.heartbeat(start.Add(4*time.Second), "lent", "lent", 2, beat(leaving(1, "d", 100, time.Minute))); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +83,6 @@ func TestEndTimeFollowsTheLatestHeartbeat(t *testing.T) {
 	if placed := placeAt(m, start.Add(4*time.Second+45*time.Second), question(2000)); placed != nil {
 		t.Fatal("work was placed 15 seconds before the end although it takes 20")
 	}
-	// The owner removes the end time altogether.
 	if err := m.heartbeat(start.Add(50*time.Second), "lent", "lent", 3, beat(leaving(1, "d", 100, -1))); err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +97,6 @@ func TestEngineContextBoundsTheLongestAnswer(t *testing.T) {
 	lent.status = leaving(1, "d", 100, 10*time.Second)
 	lent.status.Models[0].ContextPerSlot = 300
 	mustRegister(t, m, start, lent, "lent")
-	// The engine cannot write more than 300 tokens, three seconds at this
-	// speed, whatever limit the request carries.
 	for _, limit := range []int{0, 5000} {
 		if placeAt(m, start, question(limit)) == nil {
 			t.Fatalf("a limit of %d was not bounded by the engine context", limit)
@@ -214,7 +209,6 @@ func TestUnapprovedModelIsReportedWhenItAppears(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A real worker registers before its engine has loaded the model.
 	r := request("mac", "run", 1)
 	r.status = &tesserav1.WorkerStatus{Health: tesserav1.RuntimeHealth_RUNTIME_HEALTH_STARTING}
 	if err := c.register(r, "s", 1, make(chan attemptID, 1), func(error) {}); err != nil {

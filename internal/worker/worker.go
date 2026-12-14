@@ -38,8 +38,7 @@ type Config struct {
 	Engine      config.Engine
 	Timing      Timing
 	DialOptions []grpc.DialOption
-	// Until is when the owner wants the machine back. Zero means no end time.
-	Until time.Time
+	Until       time.Time
 }
 
 func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
@@ -133,9 +132,6 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	return nil
 }
 
-// releaseFor lets running work finish, then stops the engine. At the owner's
-// end time the machine is returned at once: work still running was predicted
-// to finish earlier, and is retried elsewhere when nothing was shown yet.
 func releaseFor(ctx context.Context, work *executor, drain time.Duration, stop func(), logger *slog.Logger) func() {
 	return func() {
 		wait := drain

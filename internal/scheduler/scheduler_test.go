@@ -124,7 +124,6 @@ func TestShortPromptsDoNotHideTheRealSpeed(t *testing.T) {
 }
 
 func TestCutoffKeepsWorkThatCannotFinish(t *testing.T) {
-	// 100 prompt tokens at 1000/s plus 100 output tokens at 10/s take 10.1 s.
 	work := Work{PromptTokens: 100, OutputTokens: 20, MostOutputTokens: 100}
 	for name, test := range map[string]struct {
 		cutoff time.Duration
@@ -183,7 +182,6 @@ func TestUnboundedAnswerNeverPromisesACutoff(t *testing.T) {
 }
 
 func TestCutoffIsNotHiddenByTheEstimateCap(t *testing.T) {
-	// The longest answer takes two hours, which the estimate caps at one.
 	w := worker("lent", 1, 1000, 1)
 	w.Cutoff = 90 * time.Minute
 	Prepare([]*Worker{w})

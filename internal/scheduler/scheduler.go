@@ -14,11 +14,8 @@ const (
 )
 
 type Work struct {
-	PromptTokens int
-	OutputTokens int
-	// MostOutputTokens is the longest answer the request may produce, or -1
-	// when nothing bounds it. It decides whether the work can finish before a
-	// worker's cutoff.
+	PromptTokens     int
+	OutputTokens     int
 	MostOutputTokens int
 }
 
@@ -28,9 +25,7 @@ type Worker struct {
 	Remaining    []time.Duration
 	LastAssigned time.Time
 	Profile      *Profile
-	// Cutoff is the time left before the owner wants the machine back. Zero
-	// means the worker has no end time.
-	Cutoff time.Duration
+	Cutoff       time.Duration
 
 	free     []time.Duration
 	assigned int
@@ -97,9 +92,6 @@ func (w *Worker) serviceTime(work Work) time.Duration {
 	return seconds(float64(work.PromptTokens)/speed.PromptPerSecond + float64(work.OutputTokens)/speed.GenerationPerSecond)
 }
 
-// fitsCutoff reports whether the request finishes before the worker's cutoff
-// even if it produces its longest answer. A worker without a measured speed
-// cannot show that, so it takes no work that has to end in time.
 func (w *Worker) fitsCutoff(wait time.Duration, work Work) bool {
 	if w.Cutoff == 0 {
 		return true

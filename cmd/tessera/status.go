@@ -111,8 +111,6 @@ func printWorkers(w io.Writer, workers []*tesserav1.Worker) error {
 	return err
 }
 
-// describeEndTime says when the owner wants the machine back. The worker
-// reported the time left when it last sent a heartbeat.
 func describeEndTime(worker *tesserav1.Worker, now time.Time) string {
 	status := worker.GetStatus()
 	if !reporting(worker) || status.LeavesInMs == nil {

@@ -11,6 +11,7 @@ release:
 
 check:
 	test -z "$$(gofmt -l .)"
+	! git grep -nE '(^|[[:space:]])//([^g]|g[^o])' -- '*.go' '*.proto' ':!*.pb.go'
 	go mod verify
 	go vet ./...
 	go test -race -timeout 5m ./...

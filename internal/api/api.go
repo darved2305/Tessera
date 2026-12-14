@@ -31,9 +31,8 @@ type Config struct {
 	MaxMessages     int
 	HeaderTimeout   time.Duration
 	IdleTimeout     time.Duration
-	// ResultBytes and ResultAge bound the answers kept for idempotency keys.
-	ResultBytes int
-	ResultAge   time.Duration
+	ResultBytes     int
+	ResultAge       time.Duration
 }
 
 type generator interface {
@@ -149,8 +148,8 @@ func (a *API) complete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, toAPIError(err))
 		return
 	}
-	if fields, err := prefix.DecodeBody(content); err == nil && needsRelay(fields) {
-		a.relayBody(w, r, control, tesserav1.API_API_CHAT, fields)
+	if fields, err := prefix.DecodeBody(content); err == nil && needsForward(fields) {
+		a.forwardBody(w, r, control, tesserav1.API_API_CHAT, fields)
 		return
 	}
 	body, request, err := a.decode(content)

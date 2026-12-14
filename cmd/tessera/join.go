@@ -25,6 +25,7 @@ func joinCluster(ctx context.Context, args []string, _, stderr io.Writer) error 
 	flags.StringVar(&cfg.Join.StateDirectory, "state-dir", cfg.Join.StateDirectory, "`directory` for the saved identity")
 	flags.BoolVar(&cfg.Memory.Enabled, "save-conversations", cfg.Memory.Enabled, "keep recent conversations on disk so they resume quickly")
 	flags.IntVar(&cfg.Memory.LimitMB, "save-limit-mb", cfg.Memory.LimitMB, "most disk space used by saved conversations")
+	flags.StringVar(&cfg.Join.Until, "until", cfg.Join.Until, "give the machine back at this `time`: 18:00, 90m or an RFC 3339 time")
 	simulated := flags.Bool("simulate", false, "join without an inference engine, for testing")
 	flags.IntVar(&cfg.Join.SimulatedPromptRate, "simulated-prompt-rate", cfg.Join.SimulatedPromptRate, "prompt `tokens` per second with --simulate")
 	flags.IntVar(&cfg.Join.SimulatedOutputRate, "simulated-output-rate", cfg.Join.SimulatedOutputRate, "output `tokens` per second with --simulate")
@@ -37,6 +38,12 @@ func joinCluster(ctx context.Context, args []string, _, stderr io.Writer) error 
 	logger, err := cfg.Logger(stderr)
 	if err != nil {
 		return err
+	}
+	var until time.Time
+	if cfg.Join.Until != "" {
+		if until, err = worker.ParseUntil(cfg.Join.Until, time.Now()); err != nil {
+			return err
+		}
 	}
 	token, err := findToken(cfg.Join.TokenFile, access.WorkerTokenFile)
 	if err != nil {
@@ -99,6 +106,7 @@ func joinCluster(ctx context.Context, args []string, _, stderr io.Writer) error 
 			},
 		},
 		DialOptions: token.DialOptions(),
+		Until:       until,
 	}, logger.With("worker", cfg.Join.WorkerID))
 	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 		return nil

@@ -38,6 +38,8 @@ type Config struct {
 	Engine      config.Engine
 	Timing      Timing
 	DialOptions []grpc.DialOption
+	// Until is when the owner wants the machine back. Zero means no end time.
+	Until time.Time
 }
 
 func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
@@ -50,6 +52,18 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	register, err := describe(ctx, cfg)
 	if err != nil {
 		return err
+	}
+	var end *endTime
+	if !cfg.Until.IsZero() {
+		if !time.Now().Before(cfg.Until) {
+			return fmt.Errorf("the end time %s has already passed", cfg.Until.Format(time.RFC3339))
+		}
+		var stopAtEnd context.CancelCauseFunc
+		ctx, stopAtEnd = context.WithCancelCause(ctx)
+		defer stopAtEnd(nil)
+		end = &endTime{at: cfg.Until.Round(0), stop: stopAtEnd}
+		go end.watch(ctx)
+		logger.Info("available until", "end", end.at.Format(time.RFC3339), "left", time.Until(end.at).Round(time.Second))
 	}
 	ctx, fail := context.WithCancelCause(ctx)
 	defer fail(nil)
@@ -68,6 +82,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 			return errors.New("simulated speeds and slots must be positive")
 		}
 		model := simulatedModelInfo()
+		model.ContextPerSlot = uint32(cfg.Engine.ContextPerSlot)
 		measured, err := cfg.Calibration.run(ctx, cfg.Simulation, fmt.Sprintf("simulated %v", cfg.Simulation), cfg.Engine.Slots)
 		if err != nil {
 			return err
@@ -100,22 +115,38 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		register:    register,
 		board:       board,
 		work:        work,
-		release: func() {
-			if !work.waitIdle(cfg.Timing.DrainTimeout) {
-				logger.Warn("stopping with unfinished requests", "attempts", len(work.activeAttempts()))
-			}
-			stop()
-		},
-		timing: cfg.Timing,
-		logger: logger,
+		release:     releaseFor(ctx, work, cfg.Timing.DrainTimeout, stop, logger),
+		end:         end,
+		timing:      cfg.Timing,
+		logger:      logger,
 	}
 	if err := l.maintain(ctx); err != nil {
 		return err
+	}
+	if errors.Is(context.Cause(ctx), errEndTime) {
+		stop()
+		logger.Info("returned the machine to its owner", "after_end_time", time.Since(end.at).Round(time.Millisecond))
 	}
 	if failure, ok := errors.AsType[*runtimeError](context.Cause(ctx)); ok {
 		return failure.err
 	}
 	return nil
+}
+
+// releaseFor lets running work finish, then stops the engine. At the owner's
+// end time the machine is returned at once: work still running was predicted
+// to finish earlier, and is retried elsewhere when nothing was shown yet.
+func releaseFor(ctx context.Context, work *executor, drain time.Duration, stop func(), logger *slog.Logger) func() {
+	return func() {
+		wait := drain
+		if errors.Is(context.Cause(ctx), errEndTime) {
+			wait = 0
+		}
+		if !work.waitIdle(wait) {
+			logger.Warn("stopping with unfinished requests", "attempts", len(work.activeAttempts()))
+		}
+		stop()
+	}
 }
 
 type runtimeError struct {

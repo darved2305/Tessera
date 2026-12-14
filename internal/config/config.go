@@ -78,6 +78,7 @@ type Join struct {
 	LearningWindow        int    `json:"learning_window"`
 	SimulatedPromptRate   int    `json:"simulated_prompt_tokens_per_second"`
 	SimulatedOutputRate   int    `json:"simulated_output_tokens_per_second"`
+	Until                 string `json:"until"`
 }
 
 type Memory struct {

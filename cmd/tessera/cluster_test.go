@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -237,13 +240,18 @@ func TestWorkerRestartsCrashedEngine(t *testing.T) {
 
 func askAPI(t *testing.T, address, model, question string, tokens int, stream bool) (*http.Response, error) {
 	t.Helper()
+	return askAPIContext(t.Context(), t, address, model, question, tokens, stream)
+}
+
+func askAPIContext(ctx context.Context, t *testing.T, address, model, question string, tokens int, stream bool) (*http.Response, error) {
+	t.Helper()
 	key, err := os.ReadFile(stateOf(address) + "/api.key")
 	if err != nil {
 		t.Fatal(err)
 	}
 	api, _ := apiAddresses.Load(address)
 	body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":%q}],"max_tokens":%d,"temperature":0,"stream":%v}`, model, question, tokens, stream)
-	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+api.(string)+"/v1/chat/completions", strings.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+api.(string)+"/v1/chat/completions", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,4 +549,182 @@ func TestWorkerTokenNamesAndLimitsItsWorker(t *testing.T) {
 	awaitWorker(t, address, "mac", "disconnected", func(w *tesserav1.Worker) bool { return w != nil && !w.Available })
 	coordinator.signal(t, syscall.SIGTERM)
 	coordinator.expectExit(t, 0)
+}
+
+type answered struct {
+	status          int
+	worker, attempt string
+	body            string
+	err             error
+}
+
+func ask(t *testing.T, address string, tokens int) answered {
+	response, err := askAPI(t, address, "simulated", "one two three", tokens, false)
+	if err != nil {
+		return answered{err: err}
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	return answered{response.StatusCode, response.Header.Get("Tessera-Worker"), response.Header.Get("Tessera-Attempts"), string(body), err}
+}
+
+func TestWorkerGivesTheMachineBackAtItsEndTime(t *testing.T) {
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	const loan = 8 * time.Second
+	logs := &syncBuffer{}
+	joined := time.Now()
+	lent := startProcess(t, logs, "join", "--simulate", "--simulated-output-rate", "50", "--until", loan.String(),
+		"--coordinator", address, "--token-file", workerToken(t, address, "lent"), "--id", "lent")
+	end := joined.Add(loan)
+	worker := awaitWorker(t, address, "lent", "available", func(w *tesserav1.Worker) bool { return w != nil && w.Available })
+	if left := time.Duration(worker.Status.GetLeavesInMs()) * time.Millisecond; worker.Status.LeavesInMs == nil || left > loan || left < time.Until(end)-time.Second {
+		t.Fatalf("the worker reported %v left of an %v loan", worker.Status.LeavesInMs, loan)
+	}
+
+	// 1,000 tokens at 50 a second take 20 seconds, past the end time, so the
+	// request waits for another worker instead.
+	long := make(chan answered, 1)
+	go func() { long <- ask(t, address, 1000) }()
+	if short := ask(t, address, 5); short.status != http.StatusOK || short.worker != "lent" {
+		t.Fatalf("a short request that fits before the end time was not served by the lent worker: %+v", short)
+	}
+	lent.expectExit(t, 0)
+	returned := time.Since(end)
+	t.Logf("the machine was returned %v after its end time", returned.Round(time.Millisecond))
+	if returned < 0 || returned > 2*time.Second {
+		t.Fatalf("the machine was returned %v after its end time", returned)
+	}
+	if !strings.Contains(logs.String(), "returned the machine to its owner") {
+		t.Fatalf("the worker did not report returning the machine: %s", logs)
+	}
+	select {
+	case got := <-long:
+		t.Fatalf("the long request ended before a staying worker joined: %+v", got)
+	default:
+	}
+	home := startProcess(t, nil, "join", "--simulate", "--simulated-output-rate", "5000", "--coordinator", address,
+		"--token-file", workerToken(t, address, "home"), "--id", "home")
+	if got := <-long; got.status != http.StatusOK || got.worker != "home" || got.attempt != "1" {
+		t.Fatalf("the long request was not kept for a worker that stays: %+v", got)
+	}
+	home.signal(t, syscall.SIGTERM)
+	home.expectExit(t, 0)
+	coordinator.signal(t, syscall.SIGTERM)
+	coordinator.expectExit(t, 0)
+}
+
+func TestWorkerAsleepPastItsEndTimeDoesNotReturn(t *testing.T) {
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	const loan = 6 * time.Second
+	joined := time.Now()
+	lent := startProcess(t, nil, "join", "--simulate", "--until", loan.String(),
+		"--coordinator", address, "--token-file", workerToken(t, address, "lent"), "--id", "lent")
+	awaitWorker(t, address, "lent", "available", func(w *tesserav1.Worker) bool { return w != nil && w.Available })
+	lent.signal(t, syscall.SIGSTOP)
+	awaitWorker(t, address, "lent", "expired", inState(tesserav1.SessionState_SESSION_STATE_EXPIRED))
+	time.Sleep(time.Until(joined.Add(loan + time.Second)))
+	lent.signal(t, syscall.SIGCONT)
+	lent.expectExit(t, 0)
+	if worker := awaitWorker(t, address, "lent", "not back", func(*tesserav1.Worker) bool { return true }); worker != nil && worker.State == tesserav1.SessionState_SESSION_STATE_CONNECTED {
+		t.Fatalf("a worker woken after its end time joined again: %v", worker)
+	}
+	// No worker is left, so the request would wait for the queue timeout.
+	// Waiting a few heartbeats is enough to see nothing serve it.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if response, err := askAPIContext(ctx, t, address, "simulated", "one", 1, false); err == nil {
+		response.Body.Close()
+		t.Fatalf("a request was answered with %s after the only worker's end time", response.Status)
+	}
+	coordinator.signal(t, syscall.SIGTERM)
+	coordinator.expectExit(t, 0)
+}
+
+func TestJoinRefusesAnEndTimeThatHasPassed(t *testing.T) {
+	for _, until := range []string{"0s", "-1m", "2000-01-01T00:00:00Z", "noon"} {
+		output, err := tesseraCommand(t, "join", "--simulate", "--coordinator", "127.0.0.1:1", "--until", until).CombinedOutput()
+		if err == nil || !strings.Contains(string(output), "--until") {
+			t.Fatalf("--until %s: %v: %s", until, err, output)
+		}
+	}
+}
+
+func TestOnlyApprovedModelsAreServed(t *testing.T) {
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	state := stateOf(address)
+	model := func(args ...string) string {
+		t.Helper()
+		output, err := tesseraCommand(t, append([]string{"model"}, append(args, "--state-dir", state)...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("model %v: %v: %s", args, err, output)
+		}
+		return string(output)
+	}
+	if listed := model("list"); !strings.Contains(listed, "Any model is accepted") {
+		t.Fatalf("got %q", listed)
+	}
+	file := filepath.Join(t.TempDir(), "other.gguf")
+	if err := os.WriteFile(file, []byte("another model"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	model("approve", file)
+	other := fmt.Sprintf("%x", sha256.Sum256([]byte("another model")))
+	if listed := model("list"); listed != other+"  other.gguf\n" {
+		t.Fatalf("got %q", listed)
+	}
+
+	worker := startSimulatedWorker(t, address, "rogue")
+	simulated := fmt.Sprintf("%x", sha256.Sum256([]byte("simulated")))
+	awaitWorker(t, address, "rogue", "marked unapproved", func(w *tesserav1.Worker) bool {
+		return w != nil && w.Available && slices.Equal(w.UnapprovedModels, []string{"simulated@" + simulated})
+	})
+	if got := ask(t, address, 1); got.status != http.StatusForbidden || !strings.Contains(got.body, "not approved") {
+		t.Fatalf("an unapproved model was served: %+v", got)
+	}
+	status, err := tesseraCommand(t, "status", "--coordinator", address, "--token-file", state+"/admin.token").Output()
+	if err != nil || !strings.Contains(string(status), "not approved") {
+		t.Fatalf("status does not say why the worker gets no requests: %v: %s", err, status)
+	}
+
+	model("approve", "--sha256", strings.ToUpper(simulated), "--name", "simulated")
+	eventually(t, "the approval took effect", func() bool { return ask(t, address, 1).status == http.StatusOK })
+	model("revoke", "--sha256", simulated)
+	eventually(t, "the revocation took effect", func() bool { return ask(t, address, 1).status == http.StatusForbidden })
+	for _, args := range [][]string{{"approve"}, {"approve", "--sha256", simulated}, {"approve", "--sha256", "abc", "--name", "x"}, {"revoke"}, {"revoke", "--sha256", simulated}, {"forget"}} {
+		if output, err := tesseraCommand(t, append([]string{"model"}, append(args, "--state-dir", state)...)...).CombinedOutput(); err == nil {
+			t.Fatalf("model %v succeeded: %s", args, output)
+		}
+	}
+	worker.signal(t, syscall.SIGTERM)
+	worker.expectExit(t, 0)
+	coordinator.signal(t, syscall.SIGTERM)
+	coordinator.expectExit(t, 0)
+}
+
+func eventually(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not happen", what)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+type syncBuffer struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.text.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.text.String()
 }

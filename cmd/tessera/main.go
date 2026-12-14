@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 
 	"github.com/darved2305/Tessera/internal/buildinfo"
@@ -26,7 +27,8 @@ Usage:
   tessera serve [flags]             start the coordinator
   tessera join [flags]              add this machine to a cluster
   tessera status [flags]            list the workers in a cluster
-  tessera token create --id NAME     issue a worker token, also revoke and list
+  tessera token create --id NAME    issue a worker token, also revoke and list
+  tessera model approve FILE        allow workers to serve a model file, also revoke and list
   tessera version                   print the source revision and platform
 
 Run tessera COMMAND --help for the flags of a command.
@@ -43,6 +45,7 @@ var commands = map[string]command{
 	"status":   showStatus,
 	"version":  showVersion,
 	"token":    manageTokens,
+	"model":    manageModels,
 }
 
 func main() {
@@ -116,4 +119,39 @@ func parseFlags(flags *flag.FlagSet, cfg *config.Config, args []string) error {
 		return err
 	}
 	return flags.Parse(args)
+}
+
+// flagsFirst moves flags ahead of other arguments, so a command such as
+// "model approve FILE --state-dir DIR" reads the same as the flags-first form.
+// Everything after "--" stays in place.
+func flagsFirst(flags *flag.FlagSet, args []string) []string {
+	var named, positional []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			positional = append(positional, args[i:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			positional = append(positional, arg)
+			continue
+		}
+		named = append(named, arg)
+		name, _, inline := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
+		defined := flags.Lookup(name)
+		if defined == nil || inline {
+			continue
+		}
+		if boolean, ok := defined.Value.(interface{ IsBoolFlag() bool }); ok && boolean.IsBoolFlag() {
+			continue
+		}
+		if i+1 < len(args) {
+			i++
+			named = append(named, args[i])
+		}
+	}
+	if len(positional) > 0 && positional[0] != "--" {
+		named = append(named, "--")
+	}
+	return append(named, positional...)
 }

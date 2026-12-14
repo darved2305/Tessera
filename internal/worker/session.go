@@ -32,12 +32,22 @@ type link struct {
 	release     func()
 	timing      Timing
 	logger      *slog.Logger
+	end         *endTime
+}
+
+// status is what the worker reports now, with the time left before its end.
+func (l *link) status() *tesserav1.WorkerStatus {
+	refreshMemory(l.board)
+	return l.end.report(l.board.snapshot())
 }
 
 func (l *link) maintain(ctx context.Context) error {
 	var duplicateSince time.Time
 	failures := 0
 	for attempt := uint64(1); ; attempt++ {
+		if l.end.reached() {
+			return nil
+		}
 		started := time.Now()
 		err := l.connect(ctx, attempt)
 		if ctx.Err() != nil {
@@ -124,7 +134,7 @@ func (l *link) join(ctx context.Context, client tesserav1.WorkerServiceClient, a
 	s := &session{stream: stream, client: client, work: l.work}
 	register := proto.CloneOf(l.register)
 	register.ConnectionAttempt = attempt
-	register.Status = l.board.snapshot()
+	register.Status = l.status()
 	err = s.send(&tesserav1.ConnectRequest{Message: &tesserav1.ConnectRequest_Register{Register: register}})
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
@@ -191,10 +201,11 @@ func (l *link) follow(ctx, streamCtx context.Context, end context.CancelCauseFun
 			}
 		case <-l.board.changed:
 			if !leaving {
-				err = s.heartbeat(l.board)
+				err = s.heartbeat(l.status())
 			}
 		case <-ticker.C:
-			err = s.heartbeat(l.board)
+			l.end.reached()
+			err = s.heartbeat(l.status())
 		}
 		if errors.Is(err, io.EOF) {
 			<-streamCtx.Done()
@@ -223,10 +234,9 @@ func (s *session) send(request *tesserav1.ConnectRequest) error {
 	return s.stream.Send(request)
 }
 
-func (s *session) heartbeat(board *statusBoard) error {
-	refreshMemory(board)
+func (s *session) heartbeat(status *tesserav1.WorkerStatus) error {
 	return s.send(&tesserav1.ConnectRequest{
-		Message: &tesserav1.ConnectRequest_Heartbeat{Heartbeat: &tesserav1.Heartbeat{Status: board.snapshot(), ActiveAttempts: s.work.activeAttempts(), RememberedConversations: s.work.remembered()}},
+		Message: &tesserav1.ConnectRequest_Heartbeat{Heartbeat: &tesserav1.Heartbeat{Status: status, ActiveAttempts: s.work.activeAttempts(), RememberedConversations: s.work.remembered()}},
 	})
 }
 

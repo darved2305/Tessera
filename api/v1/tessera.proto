@@ -91,6 +91,8 @@ enum Outcome {
   OUTCOME_REJECTED = 2;
   OUTCOME_INVALID = 3;
   OUTCOME_FAILED = 4;
+  // The request's own deadline passed while the worker ran it.
+  OUTCOME_DEADLINE_EXCEEDED = 5;
 }
 
 message Finished {
@@ -173,6 +175,9 @@ message WorkerStatus {
   optional uint64 available_memory_bytes = 6;
   string memory_pressure = 7;
   repeated Speed speeds = 8;
+  // Time left before the owner wants the machine back, measured when the
+  // message is sent. Absent when the worker has no end time.
+  optional uint64 leaves_in_ms = 9;
 }
 
 message Speed {
@@ -216,4 +221,7 @@ message Worker {
   uint64 last_heartbeat_age_ms = 9;
   uint64 session_age_ms = 10;
   uint32 reserved_slots = 11;
+  // Models the worker serves that the coordinator has not approved. The
+  // worker receives no requests for them.
+  repeated string unapproved_models = 12;
 }

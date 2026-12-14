@@ -53,6 +53,8 @@ type member struct {
 	profile       *scheduler.Profile
 	remembered    map[prefix.Key]struct{}
 	reuse         scheduler.Average
+	leavesAt      time.Time
+	warned        []string
 }
 
 type membership struct {
@@ -64,6 +66,7 @@ type membership struct {
 
 	learningWindow int
 	seenModels     map[string]seenModel
+	approvals      Approvals
 }
 
 func newMembership(leaseTimeout, retention time.Duration, limit, learningWindow int) *membership {
@@ -142,6 +145,7 @@ func (m *membership) register(now time.Time, request registration, session sessi
 		offers:        offers,
 	}
 	joined.refreshProfile(nil)
+	joined.noteCutoff(now)
 	m.members[request.worker] = joined
 	m.noteModels(now, request.status.GetModels())
 	return nil
@@ -156,6 +160,7 @@ func (m *membership) heartbeat(now time.Time, worker workerID, session sessionID
 	previous := current.status
 	current.status = heartbeat.Status
 	current.refreshProfile(previous)
+	current.noteCutoff(now)
 	m.noteModels(now, heartbeat.Status.GetModels())
 	current.refreshMemory(heartbeat.RememberedConversations)
 	current.reconcile(heartbeat.ActiveAttempts)
@@ -219,6 +224,7 @@ func (m *membership) list(now time.Time) []*tesserav1.Worker {
 			Runtime:            current.runtime,
 			Status:             current.status,
 			ReservedSlots:      uint32(len(current.attempts)),
+			UnapprovedModels:   m.unapproved(current),
 			LastHeartbeatAgeMs: uint64(now.Sub(current.lastHeartbeat).Milliseconds()),
 			SessionAgeMs:       uint64(now.Sub(current.registeredAt).Milliseconds()),
 		})

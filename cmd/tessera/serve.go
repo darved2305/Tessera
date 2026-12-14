@@ -39,6 +39,10 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
+	directory, err := coordinatorDirectory(cfg.Serve.StateDirectory)
+	if err != nil {
+		return err
+	}
 	c, err := coordinator.New(coordinator.Config{
 		HeartbeatInterval:   config.Milliseconds(cfg.Serve.HeartbeatIntervalMS),
 		LeaseTimeout:        config.Milliseconds(cfg.Serve.LeaseTimeoutMS),
@@ -52,13 +56,16 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 		LearningWindow:      cfg.Serve.LearningWindow,
 		QueueTimeout:        config.Milliseconds(cfg.Serve.QueueTimeoutMS),
 		OfferTimeout:        config.Milliseconds(cfg.Serve.OfferTimeoutMS),
+		Approvals: func() (coordinator.Approvals, error) {
+			names, enforced, err := access.ApprovedModels(directory)
+			return coordinator.Approvals{Enforced: enforced, Names: names}, err
+		},
 	}, logger)
 	if err != nil {
 		return err
 	}
-	directory, err := coordinatorDirectory(cfg.Serve.StateDirectory)
-	if err != nil {
-		return err
+	if names, enforced, err := access.ApprovedModels(directory); err == nil && enforced {
+		logger.Info("only approved models are served", "approved", len(names))
 	}
 	listener, err := net.Listen("tcp", cfg.Serve.Listen)
 	if err != nil {

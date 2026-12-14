@@ -16,6 +16,10 @@ const (
 type Work struct {
 	PromptTokens int
 	OutputTokens int
+	// MostOutputTokens is the longest answer the request may produce, or -1
+	// when nothing bounds it. It decides whether the work can finish before a
+	// worker's cutoff.
+	MostOutputTokens int
 }
 
 type Worker struct {
@@ -24,9 +28,13 @@ type Worker struct {
 	Remaining    []time.Duration
 	LastAssigned time.Time
 	Profile      *Profile
+	// Cutoff is the time left before the owner wants the machine back. Zero
+	// means the worker has no end time.
+	Cutoff time.Duration
 
 	free     []time.Duration
 	assigned int
+	guessed  bool
 }
 
 type Choice struct {
@@ -38,7 +46,9 @@ type Choice struct {
 func Prepare(workers []*Worker) {
 	fallback, known := typicalSpeed(workers)
 	for _, worker := range workers {
-		if _, measured := worker.Profile.At(1); !measured && known {
+		_, measured := worker.Profile.At(1)
+		worker.guessed = !measured
+		if !measured && known {
 			worker.Profile = NewProfile([]Speed{fallback})
 		}
 		worker.free = make([]time.Duration, worker.Slots)
@@ -63,6 +73,9 @@ func Choose(policy Policy, workers []*Worker, work func(*Worker) (Work, bool)) (
 		}
 		candidate := Choice{Worker: worker, Wait: worker.free[0]}
 		candidate.Finish = candidate.Wait + worker.serviceTime(request)
+		if !worker.fitsCutoff(candidate.Wait, request) {
+			continue
+		}
 		if best.Worker == nil || better(policy, candidate, best) {
 			best = candidate
 		}
@@ -82,6 +95,22 @@ func (w *Worker) serviceTime(work Work) time.Duration {
 		return 0
 	}
 	return seconds(float64(work.PromptTokens)/speed.PromptPerSecond + float64(work.OutputTokens)/speed.GenerationPerSecond)
+}
+
+// fitsCutoff reports whether the request finishes before the worker's cutoff
+// even if it produces its longest answer. A worker without a measured speed
+// cannot show that, so it takes no work that has to end in time.
+func (w *Worker) fitsCutoff(wait time.Duration, work Work) bool {
+	if w.Cutoff == 0 {
+		return true
+	}
+	speed, known := w.Profile.At(min(w.assigned+1, w.Slots))
+	if !known || w.guessed || work.MostOutputTokens < 0 {
+		return false
+	}
+	longest := max(work.MostOutputTokens, work.OutputTokens)
+	needed := wait.Seconds() + float64(work.PromptTokens)/speed.PromptPerSecond + float64(longest)/speed.GenerationPerSecond
+	return needed <= w.Cutoff.Seconds()
 }
 
 func better(policy Policy, a, b Choice) bool {

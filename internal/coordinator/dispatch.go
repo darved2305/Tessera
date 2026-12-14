@@ -134,7 +134,7 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 func (c *Coordinator) Models() []*tesserav1.Model {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	models := c.members.models()
+	models := c.members.models(false)
 	slices.SortFunc(models, func(a, b *tesserav1.Model) int {
 		return strings.Compare(a.Name+a.Sha256, b.Name+b.Sha256)
 	})
@@ -159,6 +159,9 @@ func (c *Coordinator) resolveModel(name string) (string, error) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if recent, found := c.members.recentModel(time.Now(), name); found {
+			if !c.members.approvals.allows(recent) {
+				return "", ErrNotApproved
+			}
 			return recent, nil
 		}
 		return "", ErrNoWorker
@@ -244,6 +247,11 @@ func (c *Coordinator) relay(ctx context.Context, current *attempt, request Reque
 			return Answer{}, attemptError(visible, err)
 		}
 		if finished := message.GetFinished(); finished != nil {
+			if finished.Outcome == tesserav1.Outcome_OUTCOME_DEADLINE_EXCEEDED {
+				// The worker held the same deadline as the client and noticed
+				// first. Retrying cannot help a deadline that has passed.
+				return Answer{}, context.DeadlineExceeded
+			}
 			if err := outcomeError(finished); err != nil {
 				return Answer{}, attemptError(visible, err)
 			}
@@ -440,11 +448,18 @@ func (c *Coordinator) collect(stream grpc.BidiStreamingServer[tesserav1.RunReque
 	}
 }
 
-func (m *membership) models() []*tesserav1.Model {
+// models lists what connected workers serve, only approved files unless
+// every file is wanted.
+func (m *membership) models(includeUnapproved bool) []*tesserav1.Model {
 	var models []*tesserav1.Model
 	for _, current := range m.members {
-		if current.state == tesserav1.SessionState_SESSION_STATE_CONNECTED {
-			models = append(models, current.status.GetModels()...)
+		if current.state != tesserav1.SessionState_SESSION_STATE_CONNECTED {
+			continue
+		}
+		for _, model := range current.status.GetModels() {
+			if includeUnapproved || m.approvals.allows(model.Sha256) {
+				models = append(models, model)
+			}
 		}
 	}
 	return models
@@ -459,10 +474,12 @@ func (m *membership) candidates(now time.Time) candidates {
 	found := candidates{members: make(map[*scheduler.Worker]*member)}
 	for _, current := range m.members {
 		m.expireIfOverdue(now, current)
-		if !current.ready() {
+		left, leaving := current.cutoff(now)
+		if !current.ready() || (leaving && left <= 0) {
 			continue
 		}
 		worker := &scheduler.Worker{
+			Cutoff:       left,
 			ID:           string(current.worker),
 			Slots:        int(current.status.GetTotalSlots()),
 			Remaining:    current.remaining(now),
@@ -479,7 +496,7 @@ func (m *membership) candidates(now time.Time) candidates {
 func (m *membership) offer(now time.Time, policy scheduler.Policy, available candidates, w *waiter) *attempt {
 	work := func(worker *scheduler.Worker) (scheduler.Work, bool) {
 		current := available.members[worker]
-		if !current.active() || !current.serves(w.shape.digest) || current.failedSinceHeartbeat(w.failures) {
+		if !current.active() || !current.serves(w.shape.digest) || !m.approvals.allows(w.shape.digest) || current.failedSinceHeartbeat(w.failures) {
 			return scheduler.Work{}, false
 		}
 		return m.estimate(current, w.shape), true

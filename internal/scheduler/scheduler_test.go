@@ -32,8 +32,8 @@ func TestFastestFinish(t *testing.T) {
 		"fast worker wins when both are free":        {long, []*Worker{worker("slow", 1, 400, 20), worker("fast", 1, 2000, 80)}, "fast", false},
 		"slow free worker beats a long queue":        {long, []*Worker{worker("slow", 1, 400, 20), worker("fast", 1, 2000, 80, 30*time.Second)}, "slow", false},
 		"short wait for the fast worker is worth it": {long, []*Worker{worker("slow", 1, 400, 20), worker("fast", 1, 2000, 80, time.Second)}, "fast", true},
-		"prompt speed decides long prompts":          {Work{10000, 1}, []*Worker{worker("reader", 1, 5000, 10), worker("writer", 1, 500, 100)}, "reader", false},
-		"generation speed decides long answers":      {Work{10, 1000}, []*Worker{worker("reader", 1, 5000, 10), worker("writer", 1, 500, 100)}, "writer", false},
+		"prompt speed decides long prompts":          {Work{PromptTokens: 10000, OutputTokens: 1}, []*Worker{worker("reader", 1, 5000, 10), worker("writer", 1, 500, 100)}, "reader", false},
+		"generation speed decides long answers":      {Work{PromptTokens: 10, OutputTokens: 1000}, []*Worker{worker("reader", 1, 5000, 10), worker("writer", 1, 500, 100)}, "writer", false},
 		"equal workers share by load":                {long, []*Worker{worker("a", 4, 400, 20, time.Second), worker("b", 4, 400, 20)}, "b", false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -50,7 +50,7 @@ func TestBurstIsSplitBySpeed(t *testing.T) {
 	Prepare(workers)
 	counts := map[string]int{}
 	for range 20 {
-		choice, _ := Choose(FastestFinish, workers, func(*Worker) (Work, bool) { return Work{100, 100}, true })
+		choice, _ := Choose(FastestFinish, workers, func(*Worker) (Work, bool) { return Work{PromptTokens: 100, OutputTokens: 100}, true })
 		choice.Commit()
 		counts[choice.Worker.ID]++
 	}
@@ -62,19 +62,19 @@ func TestBurstIsSplitBySpeed(t *testing.T) {
 func TestLeastBusyIgnoresSpeed(t *testing.T) {
 	now := time.Now()
 	slow, fast := worker("slow", 2, 10, 1), worker("fast", 2, 1000, 100, time.Second)
-	if choice := choose(t, LeastBusy, Work{100, 100}, slow, fast); choice.Worker.ID != "slow" {
+	if choice := choose(t, LeastBusy, Work{PromptTokens: 100, OutputTokens: 100}, slow, fast); choice.Worker.ID != "slow" {
 		t.Fatalf("chose %s", choice.Worker.ID)
 	}
 	recent, rested := worker("a", 1, 10, 10), worker("b", 1, 10, 10)
 	recent.LastAssigned, rested.LastAssigned = now, now.Add(-time.Minute)
-	if choice := choose(t, LeastBusy, Work{1, 1}, recent, rested); choice.Worker.ID != "b" {
+	if choice := choose(t, LeastBusy, Work{PromptTokens: 1, OutputTokens: 1}, recent, rested); choice.Worker.ID != "b" {
 		t.Fatalf("chose %s", choice.Worker.ID)
 	}
 }
 
 func TestUnmeasuredWorkerIsAssumedTypical(t *testing.T) {
 	unknown := &Worker{ID: "new", Slots: 1, Profile: NewProfile(nil)}
-	if choice := choose(t, FastestFinish, Work{100, 100}, worker("busy", 1, 100, 10, time.Minute), unknown); choice.Worker.ID != "new" || choice.Finish != 11*time.Second {
+	if choice := choose(t, FastestFinish, Work{PromptTokens: 100, OutputTokens: 100}, worker("busy", 1, 100, 10, time.Minute), unknown); choice.Worker.ID != "new" || choice.Finish != 11*time.Second {
 		t.Fatalf("chose %s finishing after %v", choice.Worker.ID, choice.Finish)
 	}
 }
@@ -120,5 +120,76 @@ func TestShortPromptsDoNotHideTheRealSpeed(t *testing.T) {
 	}
 	if measured := p.Measured(); len(measured) != 1 || measured[0].Concurrency != 1 {
 		t.Fatalf("got %+v", measured)
+	}
+}
+
+func TestCutoffKeepsWorkThatCannotFinish(t *testing.T) {
+	// 100 prompt tokens at 1000/s plus 100 output tokens at 10/s take 10.1 s.
+	work := Work{PromptTokens: 100, OutputTokens: 20, MostOutputTokens: 100}
+	for name, test := range map[string]struct {
+		cutoff time.Duration
+		wait   []time.Duration
+		fits   bool
+	}{
+		"no cutoff":           {0, nil, true},
+		"longest answer fits": {10200 * time.Millisecond, nil, true},
+		"expected answer fits but longest does not": {5 * time.Second, nil, false},
+		"queue pushes it past the cutoff":           {12 * time.Second, []time.Duration{3 * time.Second}, false},
+		"exactly at the cutoff":                     {10100 * time.Millisecond, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := worker("lent", 1, 1000, 10, test.wait...)
+			w.Cutoff = test.cutoff
+			Prepare([]*Worker{w})
+			_, found := Choose(FastestFinish, []*Worker{w}, func(*Worker) (Work, bool) { return work, true })
+			if found != test.fits {
+				t.Fatalf("chosen %v, want %v", found, test.fits)
+			}
+		})
+	}
+}
+
+func TestCutoffSendsWorkToAWorkerThatStays(t *testing.T) {
+	leaving := worker("leaving", 1, 4000, 100)
+	leaving.Cutoff = time.Second
+	staying := worker("staying", 1, 400, 10)
+	for _, policy := range []Policy{FastestFinish, LeastBusy} {
+		choice := choose(t, policy, Work{PromptTokens: 100, OutputTokens: 50, MostOutputTokens: 500}, leaving, staying)
+		if choice.Worker.ID != "staying" {
+			t.Fatalf("%s sent work past the owner's cutoff to %s", policy, choice.Worker.ID)
+		}
+	}
+}
+
+func TestGuessedSpeedDoesNotPromiseACutoff(t *testing.T) {
+	measured := worker("measured", 1, 1000, 100)
+	unmeasured := &Worker{ID: "unmeasured", Slots: 1, Profile: NewProfile(nil), Cutoff: time.Hour}
+	Prepare([]*Worker{measured, unmeasured})
+	_, found := Choose(FastestFinish, []*Worker{unmeasured}, func(*Worker) (Work, bool) { return Work{PromptTokens: 1, OutputTokens: 1}, true })
+	if found {
+		t.Fatal("a worker with a borrowed speed estimate took work that must end before its cutoff")
+	}
+}
+
+func TestUnboundedAnswerNeverPromisesACutoff(t *testing.T) {
+	w := worker("lent", 1, 1000, 1000)
+	w.Cutoff = 24 * time.Hour
+	Prepare([]*Worker{w})
+	if _, found := Choose(FastestFinish, []*Worker{w}, func(*Worker) (Work, bool) {
+		return Work{PromptTokens: 1, OutputTokens: 1, MostOutputTokens: -1}, true
+	}); found {
+		t.Fatal("an answer without any length limit was promised to end before the cutoff")
+	}
+}
+
+func TestCutoffIsNotHiddenByTheEstimateCap(t *testing.T) {
+	// The longest answer takes two hours, which the estimate caps at one.
+	w := worker("lent", 1, 1000, 1)
+	w.Cutoff = 90 * time.Minute
+	Prepare([]*Worker{w})
+	if _, found := Choose(FastestFinish, []*Worker{w}, func(*Worker) (Work, bool) {
+		return Work{PromptTokens: 1, OutputTokens: 1, MostOutputTokens: 7200}, true
+	}); found {
+		t.Fatal("a two hour answer was placed on a worker leaving in 90 minutes")
 	}
 }

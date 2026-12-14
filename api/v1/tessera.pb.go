@@ -81,6 +81,8 @@ const (
 	Outcome_OUTCOME_REJECTED    Outcome = 2
 	Outcome_OUTCOME_INVALID     Outcome = 3
 	Outcome_OUTCOME_FAILED      Outcome = 4
+	// The request's own deadline passed while the worker ran it.
+	Outcome_OUTCOME_DEADLINE_EXCEEDED Outcome = 5
 )
 
 // Enum value maps for Outcome.
@@ -91,13 +93,15 @@ var (
 		2: "OUTCOME_REJECTED",
 		3: "OUTCOME_INVALID",
 		4: "OUTCOME_FAILED",
+		5: "OUTCOME_DEADLINE_EXCEEDED",
 	}
 	Outcome_value = map[string]int32{
-		"OUTCOME_UNSPECIFIED": 0,
-		"OUTCOME_COMPLETED":   1,
-		"OUTCOME_REJECTED":    2,
-		"OUTCOME_INVALID":     3,
-		"OUTCOME_FAILED":      4,
+		"OUTCOME_UNSPECIFIED":       0,
+		"OUTCOME_COMPLETED":         1,
+		"OUTCOME_REJECTED":          2,
+		"OUTCOME_INVALID":           3,
+		"OUTCOME_FAILED":            4,
+		"OUTCOME_DEADLINE_EXCEEDED": 5,
 	}
 )
 
@@ -1601,8 +1605,11 @@ type WorkerStatus struct {
 	AvailableMemoryBytes *uint64                `protobuf:"varint,6,opt,name=available_memory_bytes,json=availableMemoryBytes,proto3,oneof" json:"available_memory_bytes,omitempty"`
 	MemoryPressure       string                 `protobuf:"bytes,7,opt,name=memory_pressure,json=memoryPressure,proto3" json:"memory_pressure,omitempty"`
 	Speeds               []*Speed               `protobuf:"bytes,8,rep,name=speeds,proto3" json:"speeds,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Time left before the owner wants the machine back, measured when the
+	// message is sent. Absent when the worker has no end time.
+	LeavesInMs    *uint64 `protobuf:"varint,9,opt,name=leaves_in_ms,json=leavesInMs,proto3,oneof" json:"leaves_in_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WorkerStatus) Reset() {
@@ -1689,6 +1696,13 @@ func (x *WorkerStatus) GetSpeeds() []*Speed {
 		return x.Speeds
 	}
 	return nil
+}
+
+func (x *WorkerStatus) GetLeavesInMs() uint64 {
+	if x != nil && x.LeavesInMs != nil {
+		return *x.LeavesInMs
+	}
+	return 0
 }
 
 type Speed struct {
@@ -1928,8 +1942,11 @@ type Worker struct {
 	LastHeartbeatAgeMs uint64                 `protobuf:"varint,9,opt,name=last_heartbeat_age_ms,json=lastHeartbeatAgeMs,proto3" json:"last_heartbeat_age_ms,omitempty"`
 	SessionAgeMs       uint64                 `protobuf:"varint,10,opt,name=session_age_ms,json=sessionAgeMs,proto3" json:"session_age_ms,omitempty"`
 	ReservedSlots      uint32                 `protobuf:"varint,11,opt,name=reserved_slots,json=reservedSlots,proto3" json:"reserved_slots,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Models the worker serves that the coordinator has not approved. The
+	// worker receives no requests for them.
+	UnapprovedModels []string `protobuf:"bytes,12,rep,name=unapproved_models,json=unapprovedModels,proto3" json:"unapproved_models,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Worker) Reset() {
@@ -2037,6 +2054,13 @@ func (x *Worker) GetReservedSlots() uint32 {
 		return x.ReservedSlots
 	}
 	return 0
+}
+
+func (x *Worker) GetUnapprovedModels() []string {
+	if x != nil {
+		return x.UnapprovedModels
+	}
+	return nil
 }
 
 var File_api_v1_tessera_proto protoreflect.FileDescriptor
@@ -2147,7 +2171,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\aRuntime\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x18\n" +
-	"\abackend\x18\x03 \x01(\tR\abackend\"\x8f\x03\n" +
+	"\abackend\x18\x03 \x01(\tR\abackend\"\xc7\x03\n" +
 	"\fWorkerStatus\x121\n" +
 	"\x06health\x18\x01 \x01(\x0e2\x19.tessera.v1.RuntimeHealthR\x06health\x12#\n" +
 	"\rhealth_detail\x18\x02 \x01(\tR\fhealthDetail\x12)\n" +
@@ -2158,9 +2182,12 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"busy_slots\x18\x05 \x01(\rH\x00R\tbusySlots\x88\x01\x01\x129\n" +
 	"\x16available_memory_bytes\x18\x06 \x01(\x04H\x01R\x14availableMemoryBytes\x88\x01\x01\x12'\n" +
 	"\x0fmemory_pressure\x18\a \x01(\tR\x0ememoryPressure\x12)\n" +
-	"\x06speeds\x18\b \x03(\v2\x11.tessera.v1.SpeedR\x06speedsB\r\n" +
+	"\x06speeds\x18\b \x03(\v2\x11.tessera.v1.SpeedR\x06speeds\x12%\n" +
+	"\fleaves_in_ms\x18\t \x01(\x04H\x02R\n" +
+	"leavesInMs\x88\x01\x01B\r\n" +
 	"\v_busy_slotsB\x19\n" +
-	"\x17_available_memory_bytes\"\xa3\x01\n" +
+	"\x17_available_memory_bytesB\x0f\n" +
+	"\r_leaves_in_ms\"\xa3\x01\n" +
 	"\x05Speed\x12 \n" +
 	"\vconcurrency\x18\x01 \x01(\rR\vconcurrency\x127\n" +
 	"\x18prompt_tokens_per_second\x18\x02 \x01(\x01R\x15promptTokensPerSecond\x12?\n" +
@@ -2175,7 +2202,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x0ftokens_per_byte\x18\x06 \x01(\x01R\rtokensPerByte\"\x14\n" +
 	"\x12ListWorkersRequest\"C\n" +
 	"\x13ListWorkersResponse\x12,\n" +
-	"\aworkers\x18\x01 \x03(\v2\x12.tessera.v1.WorkerR\aworkers\"\xc3\x03\n" +
+	"\aworkers\x18\x01 \x03(\v2\x12.tessera.v1.WorkerR\aworkers\"\xf0\x03\n" +
 	"\x06Worker\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1d\n" +
 	"\n" +
@@ -2189,18 +2216,20 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x15last_heartbeat_age_ms\x18\t \x01(\x04R\x12lastHeartbeatAgeMs\x12$\n" +
 	"\x0esession_age_ms\x18\n" +
 	" \x01(\x04R\fsessionAgeMs\x12%\n" +
-	"\x0ereserved_slots\x18\v \x01(\rR\rreservedSlots*P\n" +
+	"\x0ereserved_slots\x18\v \x01(\rR\rreservedSlots\x12+\n" +
+	"\x11unapproved_models\x18\f \x03(\tR\x10unapprovedModels*P\n" +
 	"\x03API\x12\x13\n" +
 	"\x0fAPI_UNSPECIFIED\x10\x00\x12\f\n" +
 	"\bAPI_CHAT\x10\x01\x12\x10\n" +
 	"\fAPI_MESSAGES\x10\x02\x12\x14\n" +
-	"\x10API_COUNT_TOKENS\x10\x03*x\n" +
+	"\x10API_COUNT_TOKENS\x10\x03*\x97\x01\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11OUTCOME_COMPLETED\x10\x01\x12\x14\n" +
 	"\x10OUTCOME_REJECTED\x10\x02\x12\x13\n" +
 	"\x0fOUTCOME_INVALID\x10\x03\x12\x12\n" +
-	"\x0eOUTCOME_FAILED\x10\x04*\x81\x01\n" +
+	"\x0eOUTCOME_FAILED\x10\x04\x12\x1d\n" +
+	"\x19OUTCOME_DEADLINE_EXCEEDED\x10\x05*\x81\x01\n" +
 	"\rRuntimeHealth\x12\x1e\n" +
 	"\x1aRUNTIME_HEALTH_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17RUNTIME_HEALTH_STARTING\x10\x01\x12\x18\n" +

@@ -245,7 +245,7 @@ func (e *executor) run(ctx context.Context, client tesserav1.WorkerServiceClient
 		e.learn(startedWith, result.Timings)
 	}
 	release()
-	if err := finish(stream, describeResult(result, err)); err != nil {
+	if err := finish(stream, describeResult(result, err, ctx.Err())); err != nil {
 		return err
 	}
 	<-stream.Context().Done()
@@ -287,7 +287,10 @@ func chatRequest(start *tesserav1.Start) engine.ChatRequest {
 	return request
 }
 
-func describeResult(result engine.Result, err error) *tesserav1.Finished {
+// describeResult reports how an attempt ended. stopped is why the attempt's
+// context ended, if it did: an engine error caused by the request's own
+// deadline is reported as that deadline, whatever the engine called it.
+func describeResult(result engine.Result, err, stopped error) *tesserav1.Finished {
 	if err == nil {
 		timings := result.Timings
 		return &tesserav1.Finished{
@@ -303,6 +306,8 @@ func describeResult(result engine.Result, err error) *tesserav1.Finished {
 	outcome := tesserav1.Outcome_OUTCOME_FAILED
 	if refused, ok := errors.AsType[*engine.StatusError](err); ok && refused.Status >= 400 && refused.Status < 500 {
 		outcome = tesserav1.Outcome_OUTCOME_INVALID
+	} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(stopped, context.DeadlineExceeded) {
+		outcome = tesserav1.Outcome_OUTCOME_DEADLINE_EXCEEDED
 	}
 	return &tesserav1.Finished{Outcome: outcome, Detail: shortDetail(err)}
 }

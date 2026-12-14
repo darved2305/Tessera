@@ -507,3 +507,82 @@ func TestRelayedAnswerWithoutContentIsDelivered(t *testing.T) {
 		w.leave(t)
 	})
 }
+
+func TestDescribeResult(t *testing.T) {
+	refused := &engine.StatusError{Status: 400, Message: "bad"}
+	for name, test := range map[string]struct {
+		err, stopped error
+		want         tesserav1.Outcome
+	}{
+		"completed":                        {nil, nil, tesserav1.Outcome_OUTCOME_COMPLETED},
+		"engine refused the request":       {refused, nil, tesserav1.Outcome_OUTCOME_INVALID},
+		"refusal at the deadline":          {refused, context.DeadlineExceeded, tesserav1.Outcome_OUTCOME_INVALID},
+		"engine failed":                    {errors.New("boom"), nil, tesserav1.Outcome_OUTCOME_FAILED},
+		"cancelled":                        {errors.New("boom"), context.Canceled, tesserav1.Outcome_OUTCOME_FAILED},
+		"engine error at the deadline":     {errors.New("connection reset"), context.DeadlineExceeded, tesserav1.Outcome_OUTCOME_DEADLINE_EXCEEDED},
+		"engine reports a passed deadline": {fmt.Errorf("read: %w", context.DeadlineExceeded), nil, tesserav1.Outcome_OUTCOME_DEADLINE_EXCEEDED},
+	} {
+		if got := describeResult(engine.Result{}, test.err, test.stopped).Outcome; got != test.want {
+			t.Errorf("%s: got %v, want %v", name, got, test.want)
+		}
+	}
+}
+
+type deadlineRunner struct{ calls atomic.Int32 }
+
+func (r *deadlineRunner) Chat(ctx context.Context, _ engine.ChatRequest, emit func(string) error) (engine.Result, error) {
+	r.calls.Add(1)
+	if err := emit("partial "); err != nil {
+		return engine.Result{}, err
+	}
+	return engine.Result{}, fmt.Errorf("engine: %w", context.DeadlineExceeded)
+}
+
+func TestWorkerDeadlineIsReportedAsATimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var wire network
+		c := startCluster(t, &wire)
+		defer c.stop()
+		runner := &deadlineRunner{}
+		w := startWorker(t, &wire, "a", "1", running(runner, 1))
+		c.expect(t, "a", connected)
+		r := ask(t.Context(), c, 10, true)
+		if !errors.Is(r.err, context.DeadlineExceeded) || errors.Is(r.err, coordinator.ErrInterrupted) {
+			t.Fatalf("a deadline the worker hit was reported as %v", r.err)
+		}
+		if runner.calls.Load() != 1 {
+			t.Fatalf("a passed deadline was retried %d times", runner.calls.Load()-1)
+		}
+		w.leave(t)
+	})
+}
+
+// resetRunner fails the way an engine connection can when a deadline cuts it
+// off: with an error that does not mention the deadline.
+type resetRunner struct{}
+
+func (resetRunner) Chat(ctx context.Context, _ engine.ChatRequest, emit func(string) error) (engine.Result, error) {
+	if err := emit("partial "); err != nil {
+		return engine.Result{}, err
+	}
+	<-ctx.Done()
+	return engine.Result{}, errors.New("connection reset by peer")
+}
+
+func TestDeadlineIsRecognisedWhateverTheEngineSays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var wire network
+		c := startCluster(t, &wire)
+		defer c.stop()
+		w := startWorker(t, &wire, "a", "1", running(resetRunner{}, 1))
+		c.expect(t, "a", connected)
+		// The deadline travels in whole milliseconds, so the worker's copy
+		// ends 0.9 ms before the client's and the worker reports first.
+		ctx, cancel := context.WithTimeout(t.Context(), 550*time.Millisecond+900*time.Microsecond)
+		defer cancel()
+		if r := ask(ctx, c, 10, true); !errors.Is(r.err, context.DeadlineExceeded) || errors.Is(r.err, coordinator.ErrInterrupted) {
+			t.Fatalf("the worker's deadline was reported as %v", r.err)
+		}
+		w.leave(t)
+	})
+}

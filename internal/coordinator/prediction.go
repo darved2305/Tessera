@@ -85,9 +85,14 @@ func (m *membership) estimate(current *member, s shape) scheduler.Work {
 		reuse = 1
 	}
 	fresh := float64(s.bytes()) - reuse*float64(current.reusableBytes(s))
+	expected, longest := statistics.expectedOutput(s.maxTokens), current.longestOutput(s)
+	if longest > 0 {
+		expected = min(expected, longest)
+	}
 	return scheduler.Work{
-		PromptTokens: int(fresh*m.tokensPerByte(s.digest)) + 1,
-		OutputTokens: statistics.expectedOutput(s.maxTokens),
+		PromptTokens:     int(fresh*m.tokensPerByte(s.digest)) + 1,
+		OutputTokens:     expected,
+		MostOutputTokens: longest,
 	}
 }
 

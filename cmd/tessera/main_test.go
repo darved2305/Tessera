@@ -173,3 +173,28 @@ func TestInterruptedRunReleasesEngine(t *testing.T) {
 		})
 	}
 }
+
+func TestFlagsFirst(t *testing.T) {
+	cfg := config.Default()
+	flags := newFlags("model approve", &cfg, t.Output())
+	flags.String("state-dir", "", "")
+	flags.Bool("quiet", false, "")
+	for name, test := range map[string]struct{ in, want []string }{
+		"flags already first":     {[]string{"--state-dir", "d", "f"}, []string{"--state-dir", "d", "--", "f"}},
+		"file first":              {[]string{"f", "--state-dir", "d"}, []string{"--state-dir", "d", "--", "f"}},
+		"inline value":            {[]string{"f", "--state-dir=d"}, []string{"--state-dir=d", "--", "f"}},
+		"single dash":             {[]string{"f", "-state-dir", "d"}, []string{"-state-dir", "d", "--", "f"}},
+		"boolean takes no value":  {[]string{"--quiet", "f"}, []string{"--quiet", "--", "f"}},
+		"file named like a flag":  {[]string{"--state-dir", "d", "--", "-odd.gguf"}, []string{"--state-dir", "d", "--", "-odd.gguf"}},
+		"value that looks a flag": {[]string{"--state-dir", "-d", "f"}, []string{"--state-dir", "-d", "--", "f"}},
+		"missing value":           {[]string{"f", "--state-dir"}, []string{"--state-dir", "--", "f"}},
+		"unknown flag kept":       {[]string{"f", "--nope"}, []string{"--nope", "--", "f"}},
+		"no arguments":            {nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := flagsFirst(flags, test.in); !slices.Equal(got, test.want) {
+				t.Fatalf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}

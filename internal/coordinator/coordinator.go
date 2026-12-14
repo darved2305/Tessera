@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -50,6 +51,9 @@ type Config struct {
 	OfferTimeout        time.Duration
 	Policy              scheduler.Policy
 	LearningWindow      int
+	// Approvals reads the approved model files. It is read at start, then
+	// again at most once per heartbeat interval. Nil accepts every model.
+	Approvals func() (Approvals, error)
 }
 
 type Coordinator struct {
@@ -85,14 +89,64 @@ func New(config Config, logger *slog.Logger) (*Coordinator, error) {
 	if config.Policy != scheduler.FastestFinish && config.Policy != scheduler.LeastBusy {
 		return nil, fmt.Errorf("policy must be %s or %s", scheduler.FastestFinish, scheduler.LeastBusy)
 	}
+	members := newMembership(config.LeaseTimeout, config.Retention, config.MaxWorkers, config.LearningWindow)
+	if config.Approvals != nil {
+		approvals, err := config.Approvals()
+		if err != nil {
+			return nil, err
+		}
+		members.approvals = approvals
+	}
 	closing, cancel := context.WithCancelCause(context.Background())
 	return &Coordinator{
 		config:  config,
 		logger:  logger,
-		members: newMembership(config.LeaseTimeout, config.Retention, config.MaxWorkers, config.LearningWindow),
+		members: members,
 		closing: closing,
 		close:   cancel,
 	}, nil
+}
+
+// refreshApprovals rereads the approved model files. A list that cannot be
+// read keeps the previous one, so a damaged edit never opens the cluster.
+func (c *Coordinator) refreshApprovals() {
+	if c.config.Approvals == nil {
+		return
+	}
+	approvals, err := c.config.Approvals()
+	if err != nil {
+		c.logger.Warn("kept the previous approved models", "error", err)
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if approvals.equal(c.members.approvals) {
+		return
+	}
+	c.members.approvals = approvals
+	c.logger.Info("approved models changed", "enforced", approvals.Enforced, "approved", len(approvals.Names))
+	for worker := range c.members.members {
+		c.warnUnapproved(worker)
+	}
+	c.assign()
+}
+
+// warnUnapproved logs the worker's unapproved models whenever they change. A
+// worker reports its model only once the engine has loaded it, usually after
+// registering. The caller holds c.mu.
+func (c *Coordinator) warnUnapproved(worker workerID) {
+	current := c.members.members[worker]
+	if current == nil {
+		return
+	}
+	refused := c.members.unapproved(current)
+	if slices.Equal(refused, current.warned) {
+		return
+	}
+	current.warned = refused
+	if len(refused) > 0 {
+		c.logger.Warn("worker serves models that are not approved and receives no requests for them", "worker", worker, "models", refused)
+	}
 }
 
 func (c *Coordinator) Serve(ctx context.Context, listener net.Listener, options ...grpc.ServerOption) error {
@@ -163,6 +217,9 @@ func (c *Coordinator) Connect(stream grpc.BidiStreamingServer[tesserav1.ConnectR
 		return closingStatus(err)
 	}
 	logger.Info("worker registered", "simulated", request.simulated, "attempt", request.attempt)
+	c.mu.Lock()
+	c.warnUnapproved(request.worker)
+	c.mu.Unlock()
 
 	outbox := make(chan *tesserav1.ConnectResponse, outboxMessages)
 	c.streams.Go(func() { send(ctx, end, stream, session, outbox, offers) })
@@ -244,7 +301,11 @@ func (c *Coordinator) apply(worker workerID, session sessionID, request *tessera
 	now := time.Now()
 	switch message := request.Message.(type) {
 	case *tesserav1.ConnectRequest_Heartbeat:
-		return c.members.heartbeat(now, worker, session, request.Sequence, message.Heartbeat)
+		if err := c.members.heartbeat(now, worker, session, request.Sequence, message.Heartbeat); err != nil {
+			return err
+		}
+		c.warnUnapproved(worker)
+		return nil
 	case *tesserav1.ConnectRequest_Drain:
 		return c.members.drain(now, worker, session, request.Sequence)
 	case *tesserav1.ConnectRequest_Leave:
@@ -260,11 +321,16 @@ func (c *Coordinator) apply(worker workerID, session sessionID, request *tessera
 func (c *Coordinator) expireSessions(ctx context.Context) {
 	ticker := time.NewTicker(max(c.config.HeartbeatInterval/4, time.Millisecond))
 	defer ticker.Stop()
+	var approvalsRead time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if time.Since(approvalsRead) >= c.config.HeartbeatInterval {
+				c.refreshApprovals()
+				approvalsRead = time.Now()
+			}
 			c.mu.Lock()
 			expired := c.members.expire(time.Now())
 			c.mu.Unlock()

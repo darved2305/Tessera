@@ -97,8 +97,13 @@ type testWorker struct {
 
 func startWorker(t *testing.T, wire *network, id, instance string, options ...func(*link)) *testWorker {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	w := &testWorker{cancel: cancel, finished: make(chan error, 1)}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	return startWorkerIn(t, ctx, cancel, wire, id, instance, options...)
+}
+
+func startWorkerIn(t *testing.T, ctx context.Context, cancel context.CancelCauseFunc, wire *network, id, instance string, options ...func(*link)) *testWorker {
+	t.Helper()
+	w := &testWorker{cancel: func() { cancel(nil) }, finished: make(chan error, 1)}
 	w.link = &link{
 		address: "passthrough:coordinator",
 		dialOptions: []grpc.DialOption{

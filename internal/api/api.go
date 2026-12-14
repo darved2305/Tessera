@@ -261,6 +261,7 @@ func toAPIError(err error) apiError {
 		{coordinator.ErrInvalidRequest, http.StatusUnprocessableEntity, "invalid_request_error"},
 		{coordinator.ErrAmbiguousModel, http.StatusConflict, "invalid_request_error"},
 		{coordinator.ErrNoWorker, http.StatusServiceUnavailable, "unavailable_error"},
+		{coordinator.ErrNotApproved, http.StatusForbidden, "permission_error"},
 		{coordinator.ErrQueueFull, http.StatusTooManyRequests, "overloaded_error"},
 		{coordinator.ErrQueueTimeout, http.StatusServiceUnavailable, "unavailable_error"},
 		{context.DeadlineExceeded, http.StatusGatewayTimeout, "timeout_error"},

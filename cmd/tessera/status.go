@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -97,11 +98,32 @@ func printWorkers(w io.Writer, workers []*tesserav1.Worker) error {
 		if detail := worker.GetStatus().GetHealthDetail(); detail != "" {
 			fmt.Fprintf(&text, "  %s\n", strings.ReplaceAll(detail, "\n", " "))
 		}
+		if leaving := describeEndTime(worker, time.Now()); leaving != "" {
+			fmt.Fprintf(&text, "  %s\n", leaving)
+		}
+		for _, model := range worker.UnapprovedModels {
+			fmt.Fprintf(&text, "  gets no requests for %s, the model is not approved\n", model)
+		}
 	}
 	fmt.Fprintf(&text, "\n%s, %d available, %d simulated, on %s.\n",
 		plural(len(workers), "worker"), available, simulated, plural(len(hosts), "host"))
 	_, err := io.WriteString(w, printable(text.String()))
 	return err
+}
+
+// describeEndTime says when the owner wants the machine back. The worker
+// reported the time left when it last sent a heartbeat.
+func describeEndTime(worker *tesserav1.Worker, now time.Time) string {
+	status := worker.GetStatus()
+	if !reporting(worker) || status.LeavesInMs == nil {
+		return ""
+	}
+	remaining := status.GetLeavesInMs() - min(status.GetLeavesInMs(), worker.LastHeartbeatAgeMs)
+	left := time.Duration(min(remaining, uint64(math.MaxInt64/int64(time.Millisecond)))) * time.Millisecond
+	if left <= 0 {
+		return "leaving now, its owner's end time was reached"
+	}
+	return fmt.Sprintf("leaves in %s, at %s", left.Round(time.Second), now.Add(left).Format("15:04:05"))
 }
 
 func enumName(name, prefix string) string {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"time"
 
 	"github.com/darved2305/Tessera/internal/access"
 	"github.com/darved2305/Tessera/internal/api"
@@ -91,6 +92,8 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 		MaxMessages:     cfg.Serve.API.MaxMessages,
 		HeaderTimeout:   config.Milliseconds(cfg.Serve.API.HeaderTimeoutMS),
 		IdleTimeout:     config.Milliseconds(cfg.Serve.API.IdleTimeoutMS),
+		ResultBytes:     cfg.Serve.API.ResultMB << 20,
+		ResultAge:       time.Duration(cfg.Serve.API.ResultMinutes) * time.Minute,
 	}, c, credentials.AuthorizeAPI, logger)
 	workersCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopWorkers()

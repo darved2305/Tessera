@@ -58,6 +58,8 @@ type API struct {
 	MaxMessages      int    `json:"max_messages"`
 	HeaderTimeoutMS  int    `json:"header_timeout_ms"`
 	IdleTimeoutMS    int    `json:"idle_timeout_ms"`
+	ResultMB         int    `json:"kept_results_mb"`
+	ResultMinutes    int    `json:"kept_results_minutes"`
 }
 
 type Join struct {
@@ -151,6 +153,8 @@ func Default() Config {
 				MaxMessages:      1_024,
 				HeaderTimeoutMS:  10_000,
 				IdleTimeoutMS:    120_000,
+				ResultMB:         64,
+				ResultMinutes:    1_440,
 			},
 		},
 		Join: Join{
@@ -274,16 +278,18 @@ func (j Join) Validate() error {
 
 func (s Serve) Validate() error {
 	return positive(map[string]int{
-		"serve registration_timeout_ms": s.RegistrationTimeoutMS,
-		"serve shutdown_timeout_ms":     s.ShutdownTimeoutMS,
-		"serve queue_timeout_ms":        s.QueueTimeoutMS,
-		"serve offer_timeout_ms":        s.OfferTimeoutMS,
-		"serve api request_timeout_ms":  s.API.RequestTimeoutMS,
-		"serve api write_timeout_ms":    s.API.WriteTimeoutMS,
-		"serve api max_output_tokens":   s.API.MaxOutputTokens,
-		"serve api max_messages":        s.API.MaxMessages,
-		"serve api header_timeout_ms":   s.API.HeaderTimeoutMS,
-		"serve api idle_timeout_ms":     s.API.IdleTimeoutMS,
+		"serve registration_timeout_ms":  s.RegistrationTimeoutMS,
+		"serve shutdown_timeout_ms":      s.ShutdownTimeoutMS,
+		"serve queue_timeout_ms":         s.QueueTimeoutMS,
+		"serve offer_timeout_ms":         s.OfferTimeoutMS,
+		"serve api request_timeout_ms":   s.API.RequestTimeoutMS,
+		"serve api write_timeout_ms":     s.API.WriteTimeoutMS,
+		"serve api max_output_tokens":    s.API.MaxOutputTokens,
+		"serve api max_messages":         s.API.MaxMessages,
+		"serve api header_timeout_ms":    s.API.HeaderTimeoutMS,
+		"serve api idle_timeout_ms":      s.API.IdleTimeoutMS,
+		"serve api kept_results_mb":      s.API.ResultMB,
+		"serve api kept_results_minutes": s.API.ResultMinutes,
 	})
 }
 

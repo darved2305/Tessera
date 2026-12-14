@@ -31,6 +31,9 @@ type Config struct {
 	MaxMessages     int
 	HeaderTimeout   time.Duration
 	IdleTimeout     time.Duration
+	// ResultBytes and ResultAge bound the answers kept for idempotency keys.
+	ResultBytes int
+	ResultAge   time.Duration
 }
 
 type generator interface {
@@ -43,10 +46,12 @@ type API struct {
 	generator generator
 	authorize func(header string) bool
 	logger    *slog.Logger
+	results   *results
 }
 
 func New(config Config, generator generator, authorize func(string) bool, logger *slog.Logger) *API {
-	return &API{config: config, generator: generator, authorize: authorize, logger: logger}
+	return &API{config: config, generator: generator, authorize: authorize, logger: logger,
+		results: newResults(config.ResultBytes, config.ResultAge)}
 }
 
 func (a *API) Handler() http.Handler {
@@ -55,9 +60,9 @@ func (a *API) Handler() http.Handler {
 		io.WriteString(w, "ok\n")
 	})
 	mux.Handle("GET /v1/models", a.authenticated(a.listModels))
-	mux.Handle("POST /v1/chat/completions", a.authenticated(a.complete))
-	mux.Handle("POST /v1/messages", a.authenticated(a.createMessage))
-	mux.Handle("POST /v1/messages/count_tokens", a.authenticated(a.countTokens))
+	mux.Handle("POST /v1/chat/completions", a.authenticated(a.idempotent(a.complete)))
+	mux.Handle("POST /v1/messages", a.authenticated(a.idempotent(a.createMessage)))
+	mux.Handle("POST /v1/messages/count_tokens", a.authenticated(a.idempotent(a.countTokens)))
 	return mux
 }
 

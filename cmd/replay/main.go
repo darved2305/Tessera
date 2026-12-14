@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -29,6 +31,8 @@ const usage = `Usage:
   replay generate [flags] > trace.jsonl     write conversations to replay
   replay run --trace FILE --targets FILE --results FILE [flags]
                                             replay them against every target
+  replay engine --prompt-rate N --output-rate N [flags] -- [llama-server arguments]
+                                            act like llama-server at a given speed, without a model
   replay report --results FILE               check the results and compare its targets
 `
 
@@ -118,6 +122,16 @@ func execute(ctx context.Context, args []string, stdout, stderr io.Writer) error
 			return err
 		}
 		return report(*resultsPath, stdout)
+	case "engine":
+		var speed replay.Speed
+		flags.Float64Var(&speed.PromptRate, "prompt-rate", 0, "prompt tokens a second")
+		flags.Float64Var(&speed.OutputRate, "output-rate", 0, "output tokens a second for one answer alone")
+		flags.Float64Var(&speed.SharedOutputRate, "shared-output-rate", 0, "output tokens a second for each answer when every slot is busy, the same as alone by default")
+		flags.IntVar(&speed.Batch, "batch", 2048, "most tokens in one step")
+		if err := flags.Parse(args); err != nil {
+			return err
+		}
+		return serveEngine(ctx, speed, flags.Args(), stdout)
 	case "report":
 		resultsPath := flags.String("results", "", "results `file`")
 		if err := flags.Parse(args); err != nil {
@@ -126,7 +140,45 @@ func execute(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		return report(*resultsPath, stdout)
 	}
 	fmt.Fprint(stderr, usage)
-	return errors.New("name a command: generate, run or report")
+	return errors.New("name a command: generate, run, engine or report")
+}
+
+func serveEngine(ctx context.Context, speed replay.Speed, arguments []string, stdout io.Writer) error {
+	if slices.Contains(arguments, "--version") {
+		fmt.Fprintln(stdout, "version: pretend")
+		return nil
+	}
+	if slices.Contains(arguments, "--list-devices") {
+		return nil
+	}
+	value := func(name, otherwise string) string {
+		if at := slices.Index(arguments, name); at >= 0 && at+1 < len(arguments) {
+			return arguments[at+1]
+		}
+		return otherwise
+	}
+	var slotsErr, contextErr error
+	speed.Slots, slotsErr = strconv.Atoi(value("--parallel", "1"))
+	speed.Context, contextErr = strconv.Atoi(value("--kv-unified-per-slot", "4096"))
+	if err := errors.Join(slotsErr, contextErr); err != nil {
+		return err
+	}
+	speed.SharedOutputRate = cmp.Or(speed.SharedOutputRate, speed.OutputRate)
+	engine, err := replay.NewEngine(speed, value("--model", "pretend"), os.Getenv("LLAMA_API_KEY"))
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort(value("--host", "127.0.0.1"), value("--port", "8080")))
+	if err != nil {
+		return err
+	}
+	server := &http.Server{Handler: engine.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	context.AfterFunc(ctx, func() { server.Close() })
+	go engine.Run(ctx)
+	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 func (h *header) load(tracePath, targetsPath string) error {

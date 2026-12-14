@@ -74,7 +74,10 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	}
 	defer stop()
 
-	board := newStatusBoard(&tesserav1.WorkerStatus{Health: tesserav1.RuntimeHealth_RUNTIME_HEALTH_STARTING})
+	board := newStatusBoard(&tesserav1.WorkerStatus{
+		Health:             tesserav1.RuntimeHealth_RUNTIME_HEALTH_STARTING,
+		SavesConversations: cfg.Memory.Directory != "" && !cfg.Simulated,
+	})
 	work := newExecutor(board, logger)
 	if cfg.Simulated {
 		if cfg.Simulation.PromptTokensPerSecond <= 0 || cfg.Simulation.GenerationTokensPerSecond <= 0 || cfg.Engine.Slots < 1 {

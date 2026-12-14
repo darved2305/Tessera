@@ -1,11 +1,13 @@
 package coordinator
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -137,29 +139,33 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 	}
 }
 
-func (c *Coordinator) Models() []*tesserav1.Model {
+type ServedModel struct {
+	Name               string
+	SHA256             string
+	Context            int
+	Workers            int
+	SavesConversations bool
+}
+
+func (c *Coordinator) Models() []ServedModel {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	models := c.members.models(false)
-	slices.SortFunc(models, func(a, b *tesserav1.Model) int {
-		return strings.Compare(a.Name+a.Sha256, b.Name+b.Sha256)
-	})
-	return slices.CompactFunc(models, func(a, b *tesserav1.Model) bool { return a.Name == b.Name && a.Sha256 == b.Sha256 })
+	return c.members.models()
 }
 
 func (c *Coordinator) resolveModel(name string) (string, error) {
 	digest := ""
 	for _, model := range c.Models() {
-		if model.Sha256 == name {
+		if model.SHA256 == name {
 			return name, nil
 		}
 		if model.Name != name {
 			continue
 		}
-		if digest != "" && digest != model.Sha256 {
+		if digest != "" && digest != model.SHA256 {
 			return "", ErrAmbiguousModel
 		}
-		digest = model.Sha256
+		digest = model.SHA256
 	}
 	if digest == "" {
 		c.mu.Lock()
@@ -455,19 +461,29 @@ func (c *Coordinator) collect(stream grpc.BidiStreamingServer[tesserav1.RunReque
 	}
 }
 
-func (m *membership) models(includeUnapproved bool) []*tesserav1.Model {
-	var models []*tesserav1.Model
+func (m *membership) models() []ServedModel {
+	type identity struct{ name, digest string }
+	served := make(map[identity]ServedModel)
 	for _, current := range m.members {
 		if current.state != tesserav1.SessionState_SESSION_STATE_CONNECTED {
 			continue
 		}
 		for _, model := range current.status.GetModels() {
-			if includeUnapproved || m.approvals.allows(model.Sha256) {
-				models = append(models, model)
+			if !m.approvals.allows(model.Sha256) {
+				continue
 			}
+			key := identity{model.Name, model.Sha256}
+			known, context := served[key], int(model.ContextPerSlot)
+			if known.Workers > 0 {
+				context = min(context, known.Context)
+			}
+			served[key] = ServedModel{Name: model.Name, SHA256: model.Sha256, Context: context, Workers: known.Workers + 1,
+				SavesConversations: known.SavesConversations || current.status.GetSavesConversations()}
 		}
 	}
-	return models
+	return slices.SortedFunc(maps.Values(served), func(a, b ServedModel) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.SHA256, b.SHA256))
+	})
 }
 
 type candidates struct {

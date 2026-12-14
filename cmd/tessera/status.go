@@ -101,6 +101,9 @@ func printWorkers(w io.Writer, workers []*tesserav1.Worker) error {
 		if leaving := describeEndTime(worker, time.Now()); leaving != "" {
 			fmt.Fprintf(&text, "  %s\n", leaving)
 		}
+		if worker.GetStatus().GetSavesConversations() {
+			fmt.Fprintln(&text, "  keeps recent conversations on its disk")
+		}
 		for _, model := range worker.UnapprovedModels {
 			fmt.Fprintf(&text, "  gets no requests for %s, the model is not approved\n", model)
 		}

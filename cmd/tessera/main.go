@@ -30,6 +30,7 @@ Usage:
   tessera token create --id NAME    issue a worker token, also revoke and list
   tessera model approve FILE        allow workers to serve a model file, also revoke and list
   tessera batch --input FILE        send a file of requests, each answered once, and report on all
+  tessera check [flags]             test that a coding tool will work before starting it
   tessera version                   print the source revision and platform
 
 Run tessera COMMAND --help for the flags of a command.
@@ -48,6 +49,7 @@ var commands = map[string]command{
 	"token":    manageTokens,
 	"model":    manageModels,
 	"batch":    runBatch,
+	"check":    checkClient,
 }
 
 func main() {

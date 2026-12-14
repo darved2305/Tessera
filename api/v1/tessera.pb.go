@@ -1605,6 +1605,7 @@ type WorkerStatus struct {
 	MemoryPressure       string                 `protobuf:"bytes,7,opt,name=memory_pressure,json=memoryPressure,proto3" json:"memory_pressure,omitempty"`
 	Speeds               []*Speed               `protobuf:"bytes,8,rep,name=speeds,proto3" json:"speeds,omitempty"`
 	LeavesInMs           *uint64                `protobuf:"varint,9,opt,name=leaves_in_ms,json=leavesInMs,proto3,oneof" json:"leaves_in_ms,omitempty"`
+	SavesConversations   bool                   `protobuf:"varint,10,opt,name=saves_conversations,json=savesConversations,proto3" json:"saves_conversations,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1700,6 +1701,13 @@ func (x *WorkerStatus) GetLeavesInMs() uint64 {
 		return *x.LeavesInMs
 	}
 	return 0
+}
+
+func (x *WorkerStatus) GetSavesConversations() bool {
+	if x != nil {
+		return x.SavesConversations
+	}
+	return false
 }
 
 type Speed struct {
@@ -2166,7 +2174,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\aRuntime\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x18\n" +
-	"\abackend\x18\x03 \x01(\tR\abackend\"\xc7\x03\n" +
+	"\abackend\x18\x03 \x01(\tR\abackend\"\xf8\x03\n" +
 	"\fWorkerStatus\x121\n" +
 	"\x06health\x18\x01 \x01(\x0e2\x19.tessera.v1.RuntimeHealthR\x06health\x12#\n" +
 	"\rhealth_detail\x18\x02 \x01(\tR\fhealthDetail\x12)\n" +
@@ -2179,7 +2187,9 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x0fmemory_pressure\x18\a \x01(\tR\x0ememoryPressure\x12)\n" +
 	"\x06speeds\x18\b \x03(\v2\x11.tessera.v1.SpeedR\x06speeds\x12%\n" +
 	"\fleaves_in_ms\x18\t \x01(\x04H\x02R\n" +
-	"leavesInMs\x88\x01\x01B\r\n" +
+	"leavesInMs\x88\x01\x01\x12/\n" +
+	"\x13saves_conversations\x18\n" +
+	" \x01(\bR\x12savesConversationsB\r\n" +
 	"\v_busy_slotsB\x19\n" +
 	"\x17_available_memory_bytesB\x0f\n" +
 	"\r_leaves_in_ms\"\xa3\x01\n" +

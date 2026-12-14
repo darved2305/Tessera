@@ -195,11 +195,13 @@ func TestCodingClientRequests(t *testing.T) {
 	engine := write("engine", fmt.Sprintf("#!/bin/sh\n%s='%s' exec '%s' \"$@\"\n", scriptedEngine, directory, os.Args[0]), 0o700)
 	model := write("scripted.gguf", "weights", 0o600)
 	worker := startProcess(t, nil, "join", "--coordinator", address, "--token-file", workerToken(t, address, "scripted"), "--id", "scripted",
-		"--engine", engine, "--model", model, "--slots", "2", "--context", strconv.Itoa(scriptedContext), "--save-conversations=false")
+		"--engine", engine, "--model", model, "--slots", "2", "--context", strconv.Itoa(scriptedContext))
 	idle := func(worker *tesserav1.Worker) bool {
 		return worker != nil && worker.Available && worker.ReservedSlots == 0
 	}
-	awaitWorker(t, address, "scripted", "available", idle)
+	if joined := awaitWorker(t, address, "scripted", "available", idle); !joined.Status.SavesConversations {
+		t.Error("the worker does not say that it keeps conversations")
+	}
 	key, err := os.ReadFile(stateOf(address) + "/api.key")
 	if err != nil {
 		t.Fatal(err)

@@ -131,12 +131,8 @@ func TestOnlyApprovedModelsGetRequests(t *testing.T) {
 	if placed := offer(m, start, "good", nil); placed == nil || placed.worker != "honest" {
 		t.Fatalf("got %+v", placed)
 	}
-	models := m.models(false)
-	if len(models) != 1 || models[0].Sha256 != "good" {
+	if models := m.models(); len(models) != 1 || models[0].SHA256 != "good" {
 		t.Fatalf("listed %v", models)
-	}
-	if all := m.models(true); len(all) != 2 {
-		t.Fatalf("listed %v", all)
 	}
 	for _, worker := range m.list(start) {
 		want := map[string][]string{"rogue": {"rogue.gguf@bad"}}[worker.WorkerId]

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -428,6 +429,27 @@ func TestWaitingForABetterWorkerIsBounded(t *testing.T) {
 	}
 	if late := place(start.Add(30*time.Second), second); late == nil || late.worker != "slow" {
 		t.Fatalf("a request kept waiting for a worker that never became free: %+v", late)
+	}
+}
+
+func TestServedModelsDescribeTheSmallestWorker(t *testing.T) {
+	m := newMembership(time.Hour, time.Hour, 10, 20)
+	for id, worker := range map[workerID]struct {
+		digest  string
+		context uint32
+		saves   bool
+	}{"a": {"d1", 8192, false}, "b": {"d1", 4096, true}, "c": {"d1", 32768, false}, "d": {"d2", 2048, false}, "gone": {"d1", 512, true}} {
+		r := request(id, "run", 1)
+		r.status = serving(1, worker.digest)
+		r.status.Models[0].Name, r.status.Models[0].ContextPerSlot, r.status.SavesConversations = "m", worker.context, worker.saves
+		mustRegister(t, m, start, r, sessionID(id))
+	}
+	m.disconnect("gone", "gone")
+	want := []ServedModel{{Name: "m", SHA256: "d1", Context: 4096, Workers: 3, SavesConversations: true}, {Name: "m", SHA256: "d2", Context: 2048, Workers: 1}}
+	for range 50 {
+		if got := m.models(); !slices.Equal(got, want) {
+			t.Fatalf("got %+v", got)
+		}
 	}
 }
 

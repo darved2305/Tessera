@@ -24,8 +24,8 @@ func (f fakeGenerator) Generate(ctx context.Context, request coordinator.Request
 	return f(ctx, request, emit)
 }
 
-func (fakeGenerator) Models() []*tesserav1.Model {
-	return []*tesserav1.Model{{Name: "m", Sha256: "d"}}
+func (fakeGenerator) Models() []coordinator.ServedModel {
+	return []coordinator.ServedModel{{Name: "m", SHA256: "d", Context: 4096, Workers: 2, SavesConversations: true}}
 }
 
 func hello(_ context.Context, request coordinator.Request, emit coordinator.Emit) (coordinator.Answer, error) {
@@ -74,6 +74,25 @@ func post(t *testing.T, server *httptest.Server, body string, headers ...string)
 }
 
 const question = `{"model":"m","messages":[{"role":"user","content":"hi"}]`
+
+func TestModelsAreDescribed(t *testing.T) {
+	server := start(t, hello)
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/v1/models", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer key")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	content, err := io.ReadAll(response.Body)
+	want := `{"data":[{"id":"m","object":"model","sha256":"d","context_length":4096,"max_output_tokens":100,"workers":2,"saves_conversations":true}],"object":"list"}`
+	if err != nil || strings.TrimSpace(string(content)) != want {
+		t.Fatalf("got %s, %v", content, err)
+	}
+}
 
 func TestCompleteAnswer(t *testing.T) {
 	response, content := post(t, start(t, hello), question+`}`)

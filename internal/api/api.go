@@ -37,7 +37,7 @@ type Config struct {
 
 type generator interface {
 	Generate(ctx context.Context, request coordinator.Request, emit coordinator.Emit) (coordinator.Answer, error)
-	Models() []*tesserav1.Model
+	Models() []coordinator.ServedModel
 }
 
 type API struct {
@@ -114,13 +114,18 @@ func (a *API) authenticated(next http.HandlerFunc) http.Handler {
 
 func (a *API) listModels(w http.ResponseWriter, _ *http.Request) {
 	type entry struct {
-		ID     string `json:"id"`
-		Object string `json:"object"`
-		SHA256 string `json:"sha256"`
+		ID                 string `json:"id"`
+		Object             string `json:"object"`
+		SHA256             string `json:"sha256"`
+		Context            int    `json:"context_length"`
+		MaxOutputTokens    int    `json:"max_output_tokens"`
+		Workers            int    `json:"workers"`
+		SavesConversations bool   `json:"saves_conversations"`
 	}
 	entries := []entry{}
 	for _, model := range a.generator.Models() {
-		entries = append(entries, entry{ID: model.Name, Object: "model", SHA256: model.Sha256})
+		entries = append(entries, entry{ID: model.Name, Object: "model", SHA256: model.SHA256, Context: model.Context,
+			MaxOutputTokens: a.config.MaxOutputTokens, Workers: model.Workers, SavesConversations: model.SavesConversations})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": entries})
 }

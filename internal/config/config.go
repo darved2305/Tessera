@@ -27,6 +27,16 @@ type Config struct {
 	Join      Join   `json:"join"`
 	Status    Status `json:"status"`
 	Memory    Memory `json:"memory"`
+	Batch     Batch  `json:"batch"`
+}
+
+type Batch struct {
+	API         string `json:"api"`
+	APIKeyFile  string `json:"api_key_file"`
+	Deadline    string `json:"deadline"`
+	Concurrency int    `json:"concurrency"`
+	RetryBaseMS int    `json:"retry_base_ms"`
+	RetryMaxMS  int    `json:"retry_max_ms"`
 }
 
 type Serve struct {
@@ -183,6 +193,7 @@ func Default() Config {
 			TransferTimeoutMS: 10_000,
 		},
 		Status: Status{Coordinator: DefaultAddress, TimeoutMS: 5_000},
+		Batch:  Batch{API: "http://" + DefaultAPIAddress, RetryBaseMS: 250, RetryMaxMS: 10_000},
 	}
 }
 

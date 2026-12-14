@@ -58,6 +58,10 @@ type Answer struct {
 	Worker    string
 	Attempts  int
 	Finished  *tesserav1.Finished
+	// Queued is the time spent waiting for a worker over every attempt, and
+	// Predicted what the scheduler expected the final attempt to take.
+	Queued    time.Duration
+	Predicted time.Duration
 }
 
 type Emit func(worker string, attempts int, output *tesserav1.Output) error
@@ -99,17 +103,20 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 	wanted := shapeOf(digest, request)
 	failures := make(map[sessionID]time.Time)
 	var previous error
+	var queued time.Duration
 	for number := 1; ; {
 		arrived := time.Now()
 		current, err := c.reserve(ctx, wanted, failures)
 		if err != nil {
-			return Answer{Attempts: number - 1}, errors.Join(err, previous)
+			return Answer{Attempts: number - 1, Queued: queued + time.Since(arrived)}, errors.Join(err, previous)
 		}
 		started := time.Now()
+		queued += started.Sub(arrived)
 		answer, err := c.relay(ctx, current, request, func(output *tesserav1.Output) error {
 			return emit(string(current.worker), number, output)
 		})
 		answer.Worker, answer.Attempts = string(current.worker), number
+		answer.Queued, answer.Predicted = queued, current.predicted
 		details := []any{"worker", current.worker, "attempt", number, "duration", time.Since(started).Round(time.Millisecond),
 			"predicted", current.predicted.Round(time.Millisecond), "queued", started.Sub(arrived).Round(time.Millisecond)}
 		if err == nil {

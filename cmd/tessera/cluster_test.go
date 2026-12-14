@@ -728,3 +728,124 @@ func (b *syncBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.text.String()
 }
+
+// demoBatch writes 100 requests with fixed IDs, mixed answer lengths and a
+// group sharing a long opening, as in the product demo.
+func demoBatch(t *testing.T, model string) string {
+	t.Helper()
+	shared := strings.Repeat("You are reviewing a long shared document. ", 40)
+	var text strings.Builder
+	for i := range 100 {
+		messages := []map[string]string{{"role": "user", "content": fmt.Sprintf("Question %d: name a colour.", i)}}
+		if i%3 == 0 {
+			messages = append([]map[string]string{{"role": "system", "content": shared}}, messages...)
+		}
+		body := map[string]any{"model": model, "messages": messages, "max_tokens": 4 + (i*7)%40, "temperature": 0}
+		line, err := json.Marshal(map[string]any{"custom_id": fmt.Sprintf("demo-%03d", i), "method": "POST", "url": "/v1/chat/completions", "body": body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text.Write(append(line, '\n'))
+	}
+	path := filepath.Join(t.TempDir(), "demo.jsonl")
+	if err := os.WriteFile(path, []byte(text.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func readOutcomes(t *testing.T, path string) map[string][]map[string]any {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomes := map[string][]map[string]any{}
+	for _, line := range strings.Split(strings.TrimSpace(string(content)), "\n") {
+		var outcome map[string]any
+		if err := json.Unmarshal([]byte(line), &outcome); err != nil {
+			t.Fatalf("damaged result line %q: %v", line, err)
+		}
+		id := outcome["custom_id"].(string)
+		outcomes[id] = append(outcomes[id], outcome)
+	}
+	return outcomes
+}
+
+func TestBatchSurvivesLosingAWorker(t *testing.T) {
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	join := func(id string) *process {
+		p := startProcess(t, nil, "join", "--simulate", "--simulated-output-rate", "100", "--slots", "2", "--coordinator", address,
+			"--token-file", workerToken(t, address, id), "--id", id)
+		awaitWorker(t, address, id, "available", func(w *tesserav1.Worker) bool { return w != nil && w.Available })
+		return p
+	}
+	doomed, survivor := join("doomed"), join("survivor")
+	input, output := demoBatch(t, "simulated"), filepath.Join(t.TempDir(), "results.jsonl")
+	api, _ := apiAddresses.Load(address)
+	report := &syncBuffer{}
+	run := tesseraCommand(t, "batch", "--input", input, "--output", output, "--api", "http://"+api.(string), "--api-key-file", stateOf(address)+"/api.key")
+	run.Stdout, run.Stderr = report, report
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan error, 1)
+	go func() { finished <- run.Wait() }()
+
+	// Kill the worker while it holds requests, then bring in a replacement.
+	awaitWorker(t, address, "doomed", "busy", func(w *tesserav1.Worker) bool { return w != nil && w.ReservedSlots > 0 })
+	doomed.signal(t, syscall.SIGKILL)
+	replacement := join("replacement")
+	if err := <-finished; err != nil {
+		t.Fatalf("batch failed: %v\n%s", err, report)
+	}
+
+	outcomes := readOutcomes(t, output)
+	retried, byWorker := 0, map[string]int{}
+	for i := range 100 {
+		id := fmt.Sprintf("demo-%03d", i)
+		lines := outcomes[id]
+		if len(lines) != 1 {
+			t.Fatalf("%s has %d outcomes", id, len(lines))
+		}
+		response, _ := lines[0]["response"].(map[string]any)
+		if response == nil || response["status_code"].(float64) != 200 {
+			t.Fatalf("%s was not answered: %v", id, lines[0])
+		}
+		byWorker[response["worker"].(string)]++
+		if response["attempts"].(float64) > 1 || lines[0]["tries"].(float64) > 1 {
+			retried++
+		}
+	}
+	if len(outcomes) != 100 || retried == 0 || byWorker["replacement"] == 0 {
+		t.Fatalf("%d IDs, %d retried, answered by %v", len(outcomes), retried, byWorker)
+	}
+	if !strings.Contains(report.String(), "Every request has exactly one answer.") ||
+		!strings.Contains(report.String(), fmt.Sprintf("Moved to another worker after one failed: %d.", movedByCoordinator(outcomes))) {
+		t.Fatalf("report: %s", report)
+	}
+	t.Logf("answered by %v, %d moved after the loss\n%s", byWorker, retried, report)
+
+	// A rerun sends nothing: every ID already has its answer.
+	again, err := tesseraCommand(t, "batch", "--input", input, "--output", output, "--api", "http://"+api.(string), "--api-key-file", stateOf(address)+"/api.key").CombinedOutput()
+	if err != nil || !strings.Contains(string(again), "0 answered now, 100 already answered earlier") {
+		t.Fatalf("rerun: %v: %s", err, again)
+	}
+	if lines := len(strings.Split(strings.TrimSpace(func() string { b, _ := os.ReadFile(output); return string(b) }()), "\n")); lines != 100 {
+		t.Fatalf("the rerun added lines: %d", lines)
+	}
+	for _, p := range []*process{survivor, replacement, coordinator} {
+		p.signal(t, syscall.SIGTERM)
+		p.expectExit(t, 0)
+	}
+}
+
+func movedByCoordinator(outcomes map[string][]map[string]any) int {
+	moved := 0
+	for _, lines := range outcomes {
+		if response, _ := lines[len(lines)-1]["response"].(map[string]any); response != nil && response["attempts"].(float64) > 1 {
+			moved++
+		}
+	}
+	return moved
+}

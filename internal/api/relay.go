@@ -208,7 +208,7 @@ func (r *relayReply) finish(answer coordinator.Answer, stream bool) {
 		r.fail(toAPIError(err))
 		return
 	}
-	identify(r.w, answer.Worker, answer.Attempts)
+	identifyAnswer(r.w, answer)
 	r.control.SetWriteDeadline(time.Now().Add(r.writeTimeout))
 	r.w.Header().Set("Content-Type", "application/json")
 	r.w.Write(append(data, '\n'))

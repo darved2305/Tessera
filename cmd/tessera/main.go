@@ -29,6 +29,7 @@ Usage:
   tessera status [flags]            list the workers in a cluster
   tessera token create --id NAME    issue a worker token, also revoke and list
   tessera model approve FILE        allow workers to serve a model file, also revoke and list
+  tessera batch --input FILE        send a file of requests, each answered once, and account for all
   tessera version                   print the source revision and platform
 
 Run tessera COMMAND --help for the flags of a command.
@@ -46,6 +47,7 @@ var commands = map[string]command{
 	"version":  showVersion,
 	"token":    manageTokens,
 	"model":    manageModels,
+	"batch":    runBatch,
 }
 
 func main() {

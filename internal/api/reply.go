@@ -42,6 +42,14 @@ func identify(w http.ResponseWriter, worker string, attempts int) {
 	w.Header().Set("Tessera-Attempts", strconv.Itoa(attempts))
 }
 
+// identifyAnswer also reports, for an answer sent whole, how long it waited
+// for a worker and how long the scheduler expected it to take.
+func identifyAnswer(w http.ResponseWriter, answer coordinator.Answer) {
+	identify(w, answer.Worker, answer.Attempts)
+	w.Header().Set("Tessera-Queued-Ms", strconv.FormatInt(answer.Queued.Milliseconds(), 10))
+	w.Header().Set("Tessera-Predicted-Ms", strconv.FormatInt(answer.Predicted.Milliseconds(), 10))
+}
+
 func (r *reply) text(worker string, attempts int, output *tesserav1.Output) error {
 	if !r.started {
 		identify(r.w, worker, attempts)
@@ -77,7 +85,7 @@ func (r *reply) finish(answer coordinator.Answer) {
 	}
 	r.control.SetWriteDeadline(time.Now().Add(r.writeTimeout))
 	if !r.stream {
-		identify(r.w, answer.Worker, answer.Attempts)
+		identifyAnswer(r.w, answer)
 		message := map[string]any{"role": "assistant", "content": answer.Text}
 		if answer.Reasoning != "" {
 			message["reasoning_content"] = answer.Reasoning

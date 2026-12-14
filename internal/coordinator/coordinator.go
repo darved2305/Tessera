@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 	"github.com/darved2305/Tessera/internal/access"
@@ -145,7 +146,7 @@ func (c *Coordinator) warnUnapproved(worker workerID) {
 
 func (c *Coordinator) Serve(ctx context.Context, listener net.Listener, options ...grpc.ServerOption) error {
 	server := grpc.NewServer(append([]grpc.ServerOption{
-		grpc.MaxRecvMsgSize(tesserav1.MaxMessageBytes),
+		grpc.MaxRecvMsgSize(tesserav1.MaxAnswerBytes + tesserav1.MaxMessageBytes),
 		grpc.MaxConcurrentStreams(streamsPerPeer),
 		grpc.ConnectionTimeout(c.config.RegistrationTimeout),
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: 30 * time.Second, Timeout: 10 * time.Second}),
@@ -338,6 +339,9 @@ func (c *Coordinator) expireSessions(ctx context.Context) {
 func receive(ctx context.Context, end context.CancelCauseFunc, stream grpc.BidiStreamingServer[tesserav1.ConnectRequest, tesserav1.ConnectResponse], received chan<- *tesserav1.ConnectRequest) {
 	for {
 		request, err := stream.Recv()
+		if err == nil && proto.Size(request) > tesserav1.MaxMessageBytes {
+			err = status.Errorf(codes.ResourceExhausted, "a worker message can hold at most %d bytes", tesserav1.MaxMessageBytes)
+		}
 		if err != nil {
 			end(err)
 			return

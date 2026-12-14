@@ -30,6 +30,7 @@ var (
 	ErrInterrupted    = errors.New("the answer was interrupted after it started")
 	ErrInvalidRequest = errors.New("the model rejected the request")
 	ErrAttemptFailed  = errors.New("the worker could not finish the request")
+	ErrOutputTooLong  = errors.New("the answer is larger than 1 MiB, ask for a stream")
 
 	errRejected      = errors.New("worker declined the request")
 	errWorkerLost    = errors.New("worker session ended")
@@ -37,7 +38,6 @@ var (
 	errRunLost       = errors.New("worker closed the request stream early")
 	errAttemptClosed = errors.New("attempt is not open")
 	errCallerDone    = errors.New("caller finished with the attempt")
-	errOutputTooLong = errors.New("answer is larger than the coordinator keeps")
 )
 
 type Request struct {
@@ -268,8 +268,8 @@ func (c *Coordinator) forward(ctx context.Context, current *attempt, request Req
 		}
 		output := message.GetOutput()
 		if !request.Stream {
-			if text.Len()+reasoning.Len()+len(output.GetText())+len(output.GetReasoning())+len(output.GetEvent()) > tesserav1.MaxPromptBytes {
-				return Answer{}, errOutputTooLong
+			if text.Len()+reasoning.Len()+len(output.GetText())+len(output.GetReasoning())+len(output.GetEvent()) > tesserav1.MaxAnswerBytes {
+				return Answer{}, ErrOutputTooLong
 			}
 			if output.GetEvent() != nil {
 				event = output.Event

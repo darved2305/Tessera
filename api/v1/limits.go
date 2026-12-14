@@ -6,6 +6,7 @@ const (
 	ProtocolVersion = 1
 	MaxMessageBytes = 64 << 10
 	MaxPromptBytes  = 1 << 20
+	MaxAnswerBytes  = 1 << 20
 	MaxStartBytes   = MaxPromptBytes + MaxMessageBytes
 	MaxRemembered   = 1024
 )

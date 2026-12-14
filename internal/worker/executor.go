@@ -302,7 +302,7 @@ func describeResult(result engine.Result, err, stopped error) *tesserav1.Finishe
 	}
 	outcome := tesserav1.Outcome_OUTCOME_FAILED
 	if refused, ok := errors.AsType[*engine.StatusError](err); ok && refused.Status >= 400 && refused.Status < 500 {
-		outcome = tesserav1.Outcome_OUTCOME_INVALID
+		return &tesserav1.Finished{Outcome: tesserav1.Outcome_OUTCOME_INVALID, Detail: shortDetail(errors.New(refused.Message))}
 	} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(stopped, context.DeadlineExceeded) {
 		outcome = tesserav1.Outcome_OUTCOME_DEADLINE_EXCEEDED
 	}

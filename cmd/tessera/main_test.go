@@ -24,6 +24,9 @@ const runAsTessera = "TESSERA_TEST_RUN_MAIN"
 const childGrace = 5 * time.Second
 
 func TestMain(m *testing.M) {
+	if directory := os.Getenv(scriptedEngine); directory != "" {
+		runScriptedEngine(directory, os.Args[1:])
+	}
 	if os.Getenv(runAsTessera) != "" {
 		main()
 	}

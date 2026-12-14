@@ -148,11 +148,18 @@ func (a *API) complete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, toAPIError(err))
 		return
 	}
-	if fields, err := prefix.DecodeBody(content); err == nil && needsForward(fields) {
-		a.forwardBody(w, r, control, tesserav1.API_API_CHAT, fields)
-		return
+	if fields, err := prefix.DecodeBody(content); err == nil {
+		adaptChat(w, fields)
+		if needsForward(fields) {
+			a.forwardBody(w, r, control, tesserav1.API_API_CHAT, fields)
+			return
+		}
+		if content, err = json.Marshal(fields); err != nil {
+			writeError(w, toAPIError(invalid("request body: %v", err)))
+			return
+		}
 	}
-	body, request, err := a.decode(content)
+	body, request, err := a.decode(w, content)
 	if err != nil {
 		writeError(w, toAPIError(err))
 		return
@@ -193,7 +200,7 @@ func (a *API) deadline(r *http.Request) (time.Duration, error) {
 	return min(time.Duration(min(value, int64(a.config.RequestTimeout/time.Millisecond)))*time.Millisecond, a.config.RequestTimeout), nil
 }
 
-func (a *API) decode(content []byte) (chatRequest, coordinator.Request, error) {
+func (a *API) decode(w http.ResponseWriter, content []byte) (chatRequest, coordinator.Request, error) {
 	var body chatRequest
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	decoder.DisallowUnknownFields()
@@ -221,10 +228,13 @@ func (a *API) decode(content []byte) (chatRequest, coordinator.Request, error) {
 		limit = body.MaxTokens
 	}
 	if limit != nil {
-		if *limit < 1 || *limit > a.config.MaxOutputTokens {
-			return body, request, invalid("the output limit must be 1 to %d tokens", a.config.MaxOutputTokens)
+		if *limit < 1 {
+			return body, request, invalid("the output limit must be a positive number")
 		}
-		request.MaxTokens = uint32(*limit)
+		if *limit > a.config.MaxOutputTokens {
+			w.Header().Set(maxTokensHeader, strconv.Itoa(a.config.MaxOutputTokens))
+		}
+		request.MaxTokens = uint32(min(*limit, a.config.MaxOutputTokens))
 	}
 	if body.Temperature != nil {
 		if *body.Temperature < 0 || *body.Temperature > 2 {
@@ -269,6 +279,7 @@ func toAPIError(err error) apiError {
 		{coordinator.ErrQueueFull, http.StatusTooManyRequests, "overloaded_error"},
 		{coordinator.ErrQueueTimeout, http.StatusServiceUnavailable, "unavailable_error"},
 		{context.DeadlineExceeded, http.StatusGatewayTimeout, "timeout_error"},
+		{coordinator.ErrOutputTooLong, http.StatusBadGateway, "worker_error"},
 		{coordinator.ErrAttemptFailed, http.StatusBadGateway, "worker_error"},
 	} {
 		if errors.Is(err, known.cause) {

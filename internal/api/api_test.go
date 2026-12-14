@@ -186,7 +186,7 @@ func TestInvalidRequestsNeverReachAWorker(t *testing.T) {
 		"no messages":        {`{"model":"m","messages":[]}`, 400},
 		"two choices":        {question + `,"n":2}`, 400},
 		"zero tokens":        {question + `,"max_tokens":0}`, 400},
-		"too many tokens":    {question + `,"max_completion_tokens":101}`, 400},
+		"unknown tool field": {question + `,"tools":[],"audio":{}}`, 400},
 		"bad temperature":    {question + `,"temperature":3}`, 400},
 		"too large":          {`{"model":"` + strings.Repeat("x", tesserav1.MaxPromptBytes) + `"}`, 413},
 		"unknown field":      {question + `,"logprobs":true}`, 400},

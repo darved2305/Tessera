@@ -7,6 +7,8 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
@@ -17,9 +19,35 @@ import (
 var (
 	messageFields = []string{"model", "messages", "system", "tools", "tool_choice", "max_tokens", "temperature", "top_p", "top_k", "stop_sequences", "stream", "thinking"}
 	chatFields    = []string{"model", "messages", "tools", "tool_choice", "parallel_tool_calls", "response_format", "max_tokens", "max_completion_tokens",
-		"temperature", "top_p", "stop", "seed", "n", "stream", "stream_options"}
-	extendedChatFields = []string{"tools", "tool_choice", "parallel_tool_calls", "response_format", "top_p", "stop", "seed"}
+		"temperature", "top_p", "stop", "seed", "n", "stream", "stream_options", "reasoning_effort", "frequency_penalty", "presence_penalty"}
+	extendedChatFields = []string{"tools", "tool_choice", "parallel_tool_calls", "response_format", "top_p", "stop", "seed",
+		"reasoning_effort", "frequency_penalty", "presence_penalty"}
+	hostedOnlyFields = []string{"metadata", "prompt_cache_key", "prompt_cache_retention", "safety_identifier", "service_tier", "store", "user"}
 )
+
+const (
+	ignoredHeader   = "Tessera-Ignored-Fields"
+	maxTokensHeader = "Tessera-Max-Tokens"
+)
+
+func adaptChat(w http.ResponseWriter, body map[string]any) {
+	var ignored []string
+	for _, field := range hostedOnlyFields {
+		if _, present := body[field]; present {
+			delete(body, field)
+			ignored = append(ignored, field)
+		}
+	}
+	if len(ignored) > 0 {
+		w.Header().Set(ignoredHeader, strings.Join(ignored, ", "))
+	}
+	messages, _ := body["messages"].([]any)
+	for _, message := range messages {
+		if fields, ok := message.(map[string]any); ok && fields["role"] == "developer" {
+			fields["role"] = "system"
+		}
+	}
+}
 
 func (a *API) readBody(w http.ResponseWriter, r *http.Request, control *http.ResponseController) ([]byte, error) {
 	control.SetReadDeadline(time.Now().Add(a.config.WriteTimeout))
@@ -70,7 +98,7 @@ func (a *API) forward(w http.ResponseWriter, r *http.Request, kind tesserav1.API
 }
 
 func (a *API) forwardBody(w http.ResponseWriter, r *http.Request, control *http.ResponseController, kind tesserav1.API, body map[string]any) {
-	request, err := a.forwardRequest(kind, body)
+	request, err := a.forwardRequest(w, kind, body)
 	if err == nil {
 		var cancel func()
 		if r, cancel, err = a.limit(r); err == nil {
@@ -90,7 +118,7 @@ func (a *API) forwardBody(w http.ResponseWriter, r *http.Request, control *http.
 	reply.finish(answer, request.Stream)
 }
 
-func (a *API) forwardRequest(kind tesserav1.API, body map[string]any) (coordinator.Request, error) {
+func (a *API) forwardRequest(w http.ResponseWriter, kind tesserav1.API, body map[string]any) (coordinator.Request, error) {
 	allowed := messageFields
 	if kind == tesserav1.API_API_CHAT {
 		allowed = chatFields
@@ -117,7 +145,7 @@ func (a *API) forwardRequest(kind tesserav1.API, body map[string]any) (coordinat
 		stream = false
 		body["stream"] = false
 	}
-	limit, err := a.outputLimit(body)
+	limit, err := a.outputLimit(w, body)
 	if err != nil {
 		return coordinator.Request{}, err
 	}
@@ -128,7 +156,7 @@ func (a *API) forwardRequest(kind tesserav1.API, body map[string]any) (coordinat
 	return coordinator.Request{Model: model, MaxTokens: uint32(limit), Stream: stream, API: kind, Body: body, EncodedBody: encoded}, nil
 }
 
-func (a *API) outputLimit(body map[string]any) (int, error) {
+func (a *API) outputLimit(w http.ResponseWriter, body map[string]any) (int, error) {
 	limit := a.config.MaxOutputTokens
 	for _, field := range []string{"max_tokens", "max_completion_tokens"} {
 		value, present := body[field]
@@ -139,6 +167,9 @@ func (a *API) outputLimit(body map[string]any) (int, error) {
 		requested, err := number.Int64()
 		if err != nil || requested < 1 {
 			return 0, invalid("%s must be a positive number", field)
+		}
+		if requested > int64(limit) {
+			w.Header().Set(maxTokensHeader, strconv.Itoa(limit))
 		}
 		limit = int(min(requested, int64(limit)))
 		delete(body, field)

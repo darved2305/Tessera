@@ -3,9 +3,12 @@ package replay
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -231,6 +234,137 @@ func TestCompareFindsAKnownDifference(t *testing.T) {
 	s := Summarize([]string{"b"}, records)[0]
 	if s.Offered != 200 || s.Completed != 199 || s.Interrupted != 1 {
 		t.Errorf("got %+v", s)
+	}
+}
+
+func TestOutageIsTimedAndAlwaysMended(t *testing.T) {
+	s, _ := server(t, 0)
+	turns := trace(t, Shape{Sessions: 6, Turns: 1, SystemWords: 5, TurnWords: 5, Tokens: 5})
+	for i := range turns {
+		turns[i].AtMS = int64(i) * 100
+	}
+	notes := filepath.Join(t.TempDir(), "notes")
+	note := func(word string) []string { return []string{"sh", "-c", "echo " + word + " >> " + notes} }
+	target := Target{Name: "x", URL: s.URL, Model: "m", Break: note("break"), Mend: note("mend"), BrokenWorker: "w"}
+	outage := Outage{After: 150 * time.Millisecond, For: 200 * time.Millisecond}
+	noted := func(want string) {
+		t.Helper()
+		content, _ := os.ReadFile(notes)
+		if got := strings.Join(strings.Fields(string(content)), " "); got != want {
+			t.Fatalf("ran %q, want %q", got, want)
+		}
+		os.Remove(notes)
+	}
+	var records []Record
+	save := func(r Record) error { records = append(records, r); return nil }
+	broken, err := RunBroken(t.Context(), http.DefaultClient, target, 1, turns, outage, save)
+	if err != nil || len(records) != 6 || broken.BreakMS < 150 || broken.MendMS < broken.BrokenMS+200 || broken.LastEndMS < 500 || broken.Block != 1 || broken.Target != "x" || broken.Worker != "w" {
+		t.Fatalf("%v: %+v with %d records", err, broken, len(records))
+	}
+	if err := CheckBreaks([]string{"x"}, 1, []Broken{broken}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range records {
+		if number := slices.IndexFunc(turns, func(turn Turn) bool { return turn.ID == r.ID }); r.SentMS < float64(turns[number].AtMS) || r.SentMS > float64(turns[number].AtMS)+90 {
+			t.Errorf("%s was sent at %.0f ms", r.ID, r.SentMS)
+		}
+	}
+	noted("break mend")
+
+	failing := errors.New("disk full")
+	if _, err := RunBroken(t.Context(), http.DefaultClient, target, 1, turns, outage, func(r Record) error {
+		if r.SentMS > 190 {
+			return failing
+		}
+		return nil
+	}); !errors.Is(err, failing) {
+		t.Fatalf("got %v", err)
+	}
+	noted("break mend")
+
+	bad := target
+	bad.Break = []string{"sh", "-c", "echo no such worker; exit 3"}
+	if _, err := RunBroken(t.Context(), http.DefaultClient, bad, 1, turns, outage, save); err == nil || !strings.Contains(err.Error(), "no such worker") {
+		t.Fatalf("got %v", err)
+	}
+	noted("mend")
+	bad.Mend = []string{"sh", "-c", "echo still broken; exit 3"}
+	if _, err := RunBroken(t.Context(), http.DefaultClient, bad, 1, turns, outage, save); err == nil || !strings.Contains(err.Error(), "no such worker") || !strings.Contains(err.Error(), "still broken") {
+		t.Fatalf("got %v", err)
+	}
+	noted("")
+	bad = target
+	bad.Mend = []string{"sh", "-c", "echo still broken; exit 3"}
+	if _, err := RunBroken(t.Context(), http.DefaultClient, bad, 1, turns, outage, save); err == nil || !strings.Contains(err.Error(), "still broken") {
+		t.Fatalf("got %v", err)
+	}
+	noted("break")
+	if _, err := RunBroken(t.Context(), http.DefaultClient, target, 1, turns, Outage{After: time.Second, For: time.Millisecond}, save); err == nil || !strings.Contains(err.Error(), "before it was broken") {
+		t.Fatalf("got %v", err)
+	}
+	noted("break mend")
+	bad.Mend = nil
+	if _, err := RunBroken(t.Context(), http.DefaultClient, bad, 1, turns, outage, save); err == nil {
+		t.Fatal("a target without a mend command was broken")
+	}
+	noted("")
+}
+
+func TestDuringCountsOnlyRequestsInTheOutage(t *testing.T) {
+	breaks := []Broken{
+		{Block: 1, Target: "a", Worker: "w", BreakMS: 1000, BrokenMS: 1010, MendMS: 2000, MendedMS: 2500},
+		{Block: 2, Target: "a", Worker: "w", BreakMS: 1100, BrokenMS: 1110, MendMS: 2100, MendedMS: 2900},
+		{Block: 1, Target: "b", Worker: "w", BreakMS: 5000, BrokenMS: 5010, MendMS: 6000, MendedMS: 6001},
+	}
+	at := func(block int, target, end string, sent, total, first float64) Record {
+		return Record{Block: block, Target: target, ID: "r", End: end, SentMS: sent, TotalMS: total, FirstTextMS: first}
+	}
+	records := []Record{
+		at(1, "a", Completed, 100, 899, 7000),
+		at(1, "a", Completed, 100, 901, 30),
+		at(1, "a", Interrupted, 1500, 20, 0),
+		at(1, "a", Refused, 1999, 900, 0),
+		at(1, "a", Completed, 2001, 10, 8000),
+		at(2, "a", Completed, 1050, 49, 9000),
+		at(2, "a", Completed, 1050, 2000, 50),
+		at(2, "a", Unreachable, 2099, 1, 0),
+		at(1, "b", Completed, 1500, 20, 9000),
+	}
+	for _, later := range []struct {
+		target, worker, end string
+		block               int
+		sent                float64
+	}{{"a", "w", Completed, 1, 2400}, {"a", "w", Completed, 1, 2300}, {"a", "other", Completed, 1, 2010}, {"a", "w", Refused, 1, 2020}, {"a", "w", Completed, 2, 2150}, {"b", "w", Completed, 1, 5999}} {
+		r := at(later.block, later.target, later.end, later.sent, 10, 5)
+		r.Worker = later.worker
+		if later.target == "b" {
+			r.SentMS, r.TotalMS = 100, 1
+		}
+		records = append(records, r)
+	}
+	got := During([]string{"a", "b"}, breaks, records)
+	want := []Hurt{
+		{Target: "a", Blocks: 2, During: 5, Completed: 2, Refused: 1, Interrupted: 1, Unreachable: 1, First50: 30, First95: 50, FirstWorst: 50, Returned: 2, SlowestReturn: 300},
+		{Target: "b", Blocks: 1},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+	names := []string{"a", "b"}
+	whole := append(slices.Clone(breaks), Broken{Block: 2, Target: "b", BreakMS: 1, BrokenMS: 1, MendMS: 2, MendedMS: 2})
+	if err := CheckBreaks(names, 2, whole); err != nil {
+		t.Fatal(err)
+	}
+	backwards := slices.Clone(whole)
+	backwards[0].MendMS = 900
+	repeated := slices.Clone(whole)
+	repeated[3] = repeated[2]
+	stranger := slices.Clone(whole)
+	stranger[0].Target = "c"
+	for name, spoiled := range map[string][]Broken{"missing": breaks, "backwards": backwards, "repeated": repeated, "a stranger": stranger} {
+		if CheckBreaks(names, 2, spoiled) == nil {
+			t.Errorf("%s was accepted", name)
+		}
 	}
 }
 

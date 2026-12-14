@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -72,6 +73,37 @@ func TestReplayFromTraceToReport(t *testing.T) {
 		if err := execute(t.Context(), []string{"report", "--results", write("spoiled.jsonl", spoiled)}, io.Discard, io.Discard); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
+	}
+	breakable := `[{"name":"one","url":"` + server.URL + `","model":"m","key_file":"` + key + `","break":["sh","-c","true secret-place"],"mend":["true"],"broken_worker":"w"}]`
+	outage := func(targets, results string, flags ...string) (string, error) {
+		var report bytes.Buffer
+		err := execute(t.Context(), append([]string{"run", "--trace", write("trace.jsonl", trace.String()), "--targets", write("targets.json", targets),
+			"--results", filepath.Join(directory, results)}, flags...), &report, io.Discard)
+		return report.String(), err
+	}
+	if report, err := outage(breakable, "broken.jsonl", "--outage", "10ms"); err != nil || !strings.Contains(report, "under way at some point between the break") {
+		t.Fatalf("%v: %s", err, report)
+	}
+	content, err = os.ReadFile(filepath.Join(directory, "broken.jsonl"))
+	if err != nil || strings.Contains(string(content), "secret-place") {
+		t.Fatalf("the results hold the commands: %v", err)
+	}
+	lines = strings.SplitAfter(strings.TrimSpace(string(content)), "\n")
+	if !strings.Contains(lines[len(lines)-1], `"broken"`) {
+		t.Fatalf("the last line is %s", lines[len(lines)-1])
+	}
+	if err := execute(t.Context(), []string{"report", "--results", write("spoiled.jsonl", strings.Join(lines[:len(lines)-1], ""))}, io.Discard, io.Discard); err == nil {
+		t.Error("a missing outage was accepted")
+	}
+	none := slices.DeleteFunc(slices.Clone(lines), func(line string) bool { return strings.Contains(line, `"broken"`) })
+	if err := execute(t.Context(), []string{"report", "--results", write("spoiled.jsonl", strings.Join(none, ""))}, io.Discard, io.Discard); err == nil {
+		t.Error("results without any outage were accepted")
+	}
+	if _, err := outage("["+target("one", key)+"]", "no-commands.jsonl", "--outage", "10ms"); err == nil {
+		t.Error("a target without commands was accepted for an outage")
+	}
+	if _, err := outage(breakable, "no-outage.jsonl", "--break-after", "10ms"); err == nil {
+		t.Error("a break without an end was accepted")
 	}
 	for name, targets := range map[string]string{
 		"a target that refuses": "[" + target("one", write("wrong", "x")) + "]",

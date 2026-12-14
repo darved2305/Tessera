@@ -11,6 +11,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,27 @@ type Target struct {
 	Model   string `json:"model"`
 	KeyFile string `json:"key_file,omitempty"`
 	Key     string `json:"-"`
+
+	Break []string `json:"break,omitempty"`
+	Mend  []string `json:"mend,omitempty"`
+
+	BrokenWorker string `json:"broken_worker,omitempty"`
+}
+
+type Outage struct {
+	After time.Duration
+	For   time.Duration
+}
+
+type Broken struct {
+	Block     int     `json:"block"`
+	Target    string  `json:"target"`
+	Worker    string  `json:"worker"`
+	BreakMS   float64 `json:"break_ms"`
+	BrokenMS  float64 `json:"broken_ms"`
+	MendMS    float64 `json:"mend_ms"`
+	MendedMS  float64 `json:"mended_ms"`
+	LastEndMS float64 `json:"last_end_ms"`
 }
 
 const (
@@ -39,6 +61,7 @@ type Record struct {
 	Status          int     `json:"status,omitempty"`
 	Error           string  `json:"error,omitempty"`
 	LateMS          float64 `json:"late_ms"`
+	SentMS          float64 `json:"sent_ms"`
 	FirstTextMS     float64 `json:"first_text_ms,omitempty"`
 	LongestGapMS    float64 `json:"longest_gap_ms,omitempty"`
 	TotalMS         float64 `json:"total_ms"`
@@ -80,13 +103,13 @@ func Run(ctx context.Context, client *http.Client, target Target, block int, tur
 				case <-ctx.Done():
 					return
 				}
-				late := time.Since(due)
+				late, sent := time.Since(due), time.Since(started)
 				got := ask(ctx, client, target, opening, turn)
 				due = time.Now()
 				if ctx.Err() != nil {
 					return
 				}
-				got.Block, got.Target, got.ID, got.LateMS = block, target.Name, turn.ID, milliseconds(late)
+				got.Block, got.Target, got.ID, got.LateMS, got.SentMS = block, target.Name, turn.ID, milliseconds(late), milliseconds(sent)
 				mu.Lock()
 				if err := record(got); err != nil {
 					cancel(err)
@@ -97,6 +120,72 @@ func Run(ctx context.Context, client *http.Client, target Target, block int, tur
 	}
 	wg.Wait()
 	return context.Cause(ctx)
+}
+
+func RunBroken(ctx context.Context, client *http.Client, target Target, block int, turns []Turn, outage Outage, record func(Record) error) (Broken, error) {
+	if len(target.Break) == 0 || len(target.Mend) == 0 || target.BrokenWorker == "" || outage.After < 0 || outage.For <= 0 {
+		return Broken{}, fmt.Errorf("%s needs a break command, a mend command, the name of the broken worker and an outage that lasts", target.Name)
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	broken := Broken{Block: block, Target: target.Name, Worker: target.BrokenWorker}
+	started := time.Now()
+	since := func() float64 { return milliseconds(time.Since(started)) }
+	var wg sync.WaitGroup
+	var mendErr error
+	wg.Go(func() {
+		if !sleep(ctx, outage.After) {
+			return
+		}
+		broken.BreakMS = since()
+		err := command(context.WithoutCancel(ctx), target.Break)
+		broken.BrokenMS = since()
+		if err != nil {
+			cancel(fmt.Errorf("break %s: %w", target.Name, err))
+		}
+		sleep(ctx, outage.For)
+		broken.MendMS = since()
+		if err := command(context.WithoutCancel(ctx), target.Mend); err != nil {
+			mendErr = fmt.Errorf("mend %s: %w", target.Name, err)
+			cancel(mendErr)
+		}
+		broken.MendedMS = since()
+	})
+	err := Run(ctx, client, target, block, turns, record)
+	broken.LastEndMS = since()
+	if err != nil {
+		cancel(err)
+	}
+	wg.Wait()
+	err = context.Cause(ctx)
+	if mendErr != nil && !errors.Is(err, mendErr) {
+		err = errors.Join(err, mendErr)
+	}
+	if err == nil && broken.LastEndMS <= broken.BreakMS {
+		err = fmt.Errorf("%s had answered everything before it was broken", target.Name)
+	}
+	return broken, err
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-time.After(d):
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func command(ctx context.Context, words []string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	run := exec.CommandContext(ctx, words[0], words[1:]...)
+	run.WaitDelay = time.Second
+	output, err := run.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(output))
+	}
+	return nil
 }
 
 func ask(ctx context.Context, client *http.Client, target Target, opening string, turn Turn) Record {

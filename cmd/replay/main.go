@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -28,7 +29,7 @@ const usage = `Usage:
   replay generate [flags] > trace.jsonl     write conversations to replay
   replay run --trace FILE --targets FILE --results FILE [flags]
                                             replay them against every target
-  replay report --results FILE               check a results and compare its targets
+  replay report --results FILE               check the results and compare its targets
 `
 
 type header struct {
@@ -42,6 +43,13 @@ type header struct {
 	Warmup    int             `json:"warmup"`
 	Seed      uint64          `json:"seed"`
 	Note      string          `json:"note,omitempty"`
+	BreakMS   int64           `json:"break_after_ms,omitempty"`
+	OutageMS  int64           `json:"outage_ms,omitempty"`
+}
+
+type line struct {
+	replay.Record
+	Broken *replay.Broken `json:"broken"`
 }
 
 func main() {
@@ -92,14 +100,17 @@ func execute(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		blocks := flags.Int("blocks", 3, "times to replay against every target, in a new random order each time")
 		warmup := flags.Int("warmup", 10, "requests sent to each target first and not counted")
 		seed := flags.Uint64("seed", 1, "random seed for the order of targets")
+		breakAfter := flags.Duration("break-after", 0, "run each target's break command this long into every block")
+		outage := flags.Duration("outage", 0, "run each target's mend command this long after breaking it; 0 breaks nothing")
 		note := flags.String("note", "", "engine, model, machine and settings, kept in the results")
 		if err := flags.Parse(args); err != nil {
 			return err
 		}
-		if *tracePath == "" || *targetsPath == "" || *resultsPath == "" || *blocks < 1 || *warmup < 0 {
-			return errors.New("--trace, --targets and --results are required, with at least one block")
+		if *tracePath == "" || *targetsPath == "" || *resultsPath == "" || *blocks < 1 || *warmup < 0 || *outage < 0 || *breakAfter < 0 || *breakAfter > 0 && *outage == 0 {
+			return errors.New("--trace, --targets and --results are required, with at least one block, and --break-after needs --outage")
 		}
-		h := header{StartedAt: time.Now(), Revision: buildinfo.Revision(), Platform: runtime.GOOS + "/" + runtime.GOARCH, Blocks: *blocks, Warmup: *warmup, Seed: *seed, Note: *note}
+		h := header{StartedAt: time.Now(), Revision: buildinfo.Revision(), Platform: runtime.GOOS + "/" + runtime.GOARCH, Blocks: *blocks, Warmup: *warmup, Seed: *seed, Note: *note,
+			BreakMS: breakAfter.Milliseconds(), OutageMS: outage.Milliseconds()}
 		if err := h.load(*tracePath, *targetsPath); err != nil {
 			return err
 		}
@@ -140,6 +151,9 @@ func (h *header) load(tracePath, targetsPath string) error {
 			return fmt.Errorf("%s: target %d needs a url, a model and a name of its own", targetsPath, i+1)
 		}
 		names[target.Name] = true
+		if h.OutageMS > 0 && (len(target.Break) == 0 || len(target.Mend) == 0 || target.BrokenWorker == "") {
+			return fmt.Errorf("%s: %s needs a break command, a mend command and broken_worker", targetsPath, target.Name)
+		}
 		if target.KeyFile != "" {
 			key, err := os.ReadFile(target.KeyFile)
 			if err != nil {
@@ -161,7 +175,12 @@ func (h *header) run(ctx context.Context, path string, progress io.Writer) error
 	}
 	defer file.Close()
 	results := json.NewEncoder(file)
-	if err := results.Encode(h); err != nil {
+	saved := *h
+	saved.Targets = slices.Clone(h.Targets)
+	for i := range saved.Targets {
+		saved.Targets[i].Break, saved.Targets[i].Mend = nil, nil
+	}
+	if err := results.Encode(saved); err != nil {
 		return err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -190,7 +209,19 @@ func (h *header) run(ctx context.Context, path string, progress io.Writer) error
 		for _, index := range random.Perm(len(h.Targets)) {
 			target := h.Targets[index]
 			fmt.Fprintf(progress, "block %d of %d: %s\n", block, h.Blocks, target.Name)
-			if err := replay.Run(ctx, client, target, block, h.Trace, func(got replay.Record) error { return results.Encode(got) }); err != nil {
+			record := func(got replay.Record) error { return results.Encode(got) }
+			if h.OutageMS == 0 {
+				if err := replay.Run(ctx, client, target, block, h.Trace, record); err != nil {
+					return err
+				}
+				continue
+			}
+			outage := replay.Outage{After: time.Duration(h.BreakMS) * time.Millisecond, For: time.Duration(h.OutageMS) * time.Millisecond}
+			broken, err := replay.RunBroken(ctx, client, target, block, h.Trace, outage, record)
+			if err != nil {
+				return err
+			}
+			if err := results.Encode(map[string]any{"broken": broken}); err != nil {
 				return err
 			}
 		}
@@ -210,21 +241,29 @@ func report(path string, stdout io.Writer) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	var records []replay.Record
+	var breaks []replay.Broken
 	for {
-		var record replay.Record
-		if err := decoder.Decode(&record); errors.Is(err, io.EOF) {
+		var next line
+		if err := decoder.Decode(&next); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
 			return fmt.Errorf("%s: record %d: %w", path, len(records)+1, err)
 		}
-		records = append(records, record)
+		if next.Broken != nil {
+			breaks = append(breaks, *next.Broken)
+			continue
+		}
+		records = append(records, next.Record)
 	}
 	var names []string
 	for _, target := range h.Targets {
 		names = append(names, target.Name)
 	}
 	if err := replay.Check(h.Trace, names, h.Blocks, records); err != nil {
-		return fmt.Errorf("the results does not add up: %w", err)
+		return fmt.Errorf("the results do not add up: %w", err)
+	}
+	if err := replay.CheckBreaks(names, h.Blocks, breaks); err != nil || (h.OutageMS > 0) != (len(breaks) > 0) {
+		return fmt.Errorf("the outages do not add up: %w", errors.Join(err, errors.New("they must match the settings")))
 	}
 	fmt.Fprintf(stdout, "%d requests to each target in each of %d blocks. Every one is accounted for.\n\n", len(h.Trace), h.Blocks)
 	fmt.Fprintf(stdout, "%-16s %9s %8s %12s %12s %10s %10s %10s %10s %7s %7s\n", "target", "completed", "refused", "interrupted", "unreachable",
@@ -234,6 +273,18 @@ func report(path string, stdout io.Writer) error {
 			s.FirstText50, s.FirstText95, s.Total50, s.Total95, 100*float64(s.CachedTokens)/float64(max(s.PromptTokens, 1)), s.WorstLate)
 	}
 	fmt.Fprintln(stdout, "\nTimes are milliseconds seen by the client. First is the wait for the first text. Late is the latest any request was sent after its planned moment.")
+	if len(breaks) > 0 {
+		fmt.Fprintln(stdout, "\nOnly requests that were under way at some point between the break and the start of the mend:")
+		fmt.Fprintf(stdout, "%-16s %9s %9s %8s %12s %12s %10s %10s %11s %12s\n", "target", "requests", "completed", "refused", "interrupted", "unreachable", "first p50", "first p95", "first worst", "used again")
+		var slowest []string
+		for _, d := range replay.During(names, breaks, records) {
+			fmt.Fprintf(stdout, "%-16s %9d %9d %8d %12d %12d %10.1f %10.1f %11.1f %12s\n", d.Target, d.During, d.Completed, d.Refused, d.Interrupted, d.Unreachable, d.First50, d.First95, d.FirstWorst, fmt.Sprintf("%d of %d", d.Returned, d.Blocks))
+			if d.Returned > 0 {
+				slowest = append(slowest, fmt.Sprintf("%s %.1f s", d.Target, d.SlowestReturn/1000))
+			}
+		}
+		fmt.Fprintf(stdout, "\nUsed again counts the blocks in which the broken worker finished a request sent after the mend began. Slowest first request: %s.\n", cmp.Or(strings.Join(slowest, ", "), "none"))
+	}
 	if len(names) < 2 || h.Blocks < 2 {
 		return nil
 	}

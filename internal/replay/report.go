@@ -3,6 +3,7 @@ package replay
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"slices"
 )
@@ -87,6 +88,87 @@ func Summarize(targets []string, records []Record) []Summary {
 		all = append(all, s)
 	}
 	return all
+}
+
+type Hurt struct {
+	Target                                                       string
+	Blocks, During, Completed, Refused, Interrupted, Unreachable int
+	First50, First95, FirstWorst                                 float64
+	Returned                                                     int
+	SlowestReturn                                                float64
+}
+
+func During(targets []string, breaks []Broken, records []Record) []Hurt {
+	type key struct {
+		block  int
+		target string
+	}
+	outages := map[key]Broken{}
+	for _, b := range breaks {
+		outages[key{b.Block, b.Target}] = b
+	}
+	var all []Hurt
+	for _, target := range targets {
+		h := Hurt{Target: target}
+		var first []float64
+		for _, b := range breaks {
+			if b.Target == target {
+				h.Blocks++
+				if wait, returned := b.returned(records); returned {
+					h.Returned++
+					h.SlowestReturn = max(h.SlowestReturn, wait)
+				}
+			}
+		}
+		for _, r := range records {
+			b, broken := outages[key{r.Block, r.Target}]
+			if r.Target != target || !broken || r.SentMS > b.MendMS || r.SentMS+r.TotalMS < b.BreakMS {
+				continue
+			}
+			h.During++
+			switch r.End {
+			case Completed:
+				h.Completed++
+				first = append(first, r.FirstTextMS)
+			case Refused:
+				h.Refused++
+			case Interrupted:
+				h.Interrupted++
+			case Unreachable:
+				h.Unreachable++
+			}
+		}
+		h.First50, h.First95, h.FirstWorst = quantile(first, 0.5), quantile(first, 0.95), quantile(first, 1)
+		all = append(all, h)
+	}
+	return all
+}
+
+func (b Broken) returned(records []Record) (float64, bool) {
+	first := math.Inf(1)
+	for _, r := range records {
+		if r.Block == b.Block && r.Target == b.Target && r.Worker == b.Worker && r.SentMS > b.MendMS && r.End == Completed {
+			first = min(first, r.SentMS-b.MendMS)
+		}
+	}
+	return first, !math.IsInf(first, 1)
+}
+
+func CheckBreaks(targets []string, blocks int, breaks []Broken) error {
+	if len(breaks) == 0 {
+		return nil
+	}
+	seen := map[string]int{}
+	for _, b := range breaks {
+		if b.BreakMS < 0 || b.BrokenMS < b.BreakMS || b.MendMS < b.BrokenMS || b.MendedMS < b.MendMS || b.Block < 1 || b.Block > blocks || !slices.Contains(targets, b.Target) {
+			return fmt.Errorf("%s in block %d has an impossible outage", b.Target, b.Block)
+		}
+		seen[fmt.Sprint(b.Block, " ", b.Target)]++
+	}
+	if len(breaks) != blocks*len(targets) || len(seen) != len(breaks) {
+		return errors.New("not every target was broken once in every block")
+	}
+	return nil
 }
 
 func Compare(targets []string, blocks int, records []Record) ([]Difference, error) {

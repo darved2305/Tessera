@@ -68,7 +68,8 @@ type flaky struct {
 
 func (f *flaky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := f.inFlight.Add(1)
-	defer f.inFlight.Add(-1)
+	done := sync.OnceFunc(func() { f.inFlight.Add(-1) })
+	defer done()
 	for peak := f.peak.Load(); now > peak && !f.peak.CompareAndSwap(peak, now); peak = f.peak.Load() {
 	}
 	if f.capacity > 0 && now > f.capacity {
@@ -95,6 +96,7 @@ func (f *flaky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"message":"worker lost"}}`, http.StatusBadGateway)
 	case strings.HasSuffix(key, "3") && try < 3:
 		hijacked, _, _ := w.(http.Hijacker).Hijack()
+		done()
 		hijacked.Close()
 	case strings.HasSuffix(key, "4"):
 		http.Error(w, `{"error":{"message":"bad request"}}`, http.StatusBadRequest)

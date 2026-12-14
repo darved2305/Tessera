@@ -126,7 +126,7 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 		if ctx.Err() != nil || !errors.Is(err, ErrAttemptFailed) {
 			return answer, err
 		}
-		if !errors.Is(err, errRejected) {
+		if !errors.Is(err, errRejected) && !errors.Is(err, errOfferExpired) {
 			if number == c.config.MaxAttempts {
 				return answer, err
 			}
@@ -354,6 +354,9 @@ func (c *Coordinator) expireOffer(current *attempt) {
 		return
 	}
 	c.members.closeAttempt(current, errOfferExpired)
+	if owner := c.members.members[current.worker]; owner != nil && owner.session == current.session {
+		owner.ignoredOffer = true
+	}
 	c.assign()
 }
 
@@ -477,7 +480,7 @@ func (m *membership) candidates(now time.Time) candidates {
 	for _, current := range m.members {
 		m.expireIfOverdue(now, current)
 		left, leaving := current.cutoff(now)
-		if !current.ready() || (leaving && left <= 0) {
+		if !current.ready() || !m.responsive(now, current) || (leaving && left <= 0) {
 			continue
 		}
 		worker := &scheduler.Worker{

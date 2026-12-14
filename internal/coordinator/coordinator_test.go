@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"strings"
@@ -294,4 +295,131 @@ func TestShutdownEndsSessions(t *testing.T) {
 		expectEnd(t, stream, codes.Unavailable)
 		server.stop()
 	})
+}
+
+func TestIgnoredOffersDoNotUseUpARequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := serve(t)
+		defer s.stop()
+		stream := s.open(t)
+		register := registerMessage("run", 1)
+		register.GetRegister().Status = serving(4, "d")
+		mustSend(t, stream, register)
+		registered, err := stream.Recv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		offers := make(chan string, 10)
+		go func() {
+			for {
+				response, err := stream.Recv()
+				if err != nil {
+					return
+				}
+				if offer := response.GetOffer(); offer != nil {
+					offers <- offer.AttemptId
+				}
+			}
+		}()
+		ctx, cancel := context.WithCancel(t.Context())
+		ended := make(chan error, 2)
+		ask := func() {
+			_, err := s.coordinator.Generate(ctx, Request{Model: "d", MaxTokens: 5}, func(string, int, *tesserav1.Output) error { return nil })
+			ended <- err
+		}
+		beat := func(sequence uint64) {
+			message := heartbeatMessage(registered.SessionId, sequence)
+			message.GetHeartbeat().Status = serving(4, "d")
+			mustSend(t, stream, message)
+			synctest.Wait()
+		}
+		go ask()
+		synctest.Wait()
+		if len(offers) != 1 {
+			t.Fatalf("got %d offers", len(offers))
+		}
+		<-offers
+		time.Sleep(2 * time.Second)
+		beat(2)
+		time.Sleep(2 * time.Second)
+		beat(3)
+		time.Sleep(1100 * time.Millisecond)
+		go ask()
+		synctest.Wait()
+		if len(offers) != 0 {
+			t.Fatal("a worker that ignored an offer got more before it reported again")
+		}
+		if list := s.coordinator.members.list(time.Now()); list[0].Available {
+			t.Fatal("a worker that ignored an offer is listed as available")
+		}
+		select {
+		case err := <-ended:
+			t.Fatalf("a request ended because its offers were ignored: %v", err)
+		default:
+		}
+		beat(4)
+		if len(offers) != 2 {
+			t.Fatalf("%d requests were offered after the worker reported again", len(offers))
+		}
+		for round := range uint64(3) {
+			<-offers
+			<-offers
+			time.Sleep(2 * time.Second)
+			beat(5 + 4*round)
+			time.Sleep(2 * time.Second)
+			beat(6 + 4*round)
+			time.Sleep(1100 * time.Millisecond)
+			beat(7 + 4*round)
+			if len(offers) != 2 || len(ended) != 0 {
+				t.Fatalf("round %d left %d offers and %d ended requests", round, len(offers), len(ended))
+			}
+		}
+		cancel()
+		for range 2 {
+			if err := <-ended; !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+func TestOverdueWorkerIsSkippedBeforeItsLeaseEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := serve(t)
+		defer s.stop()
+		stream := s.open(t)
+		register := registerMessage("run", 1)
+		register.GetRegister().Status = serving(4, "d")
+		mustSend(t, stream, register)
+		if _, err := stream.Recv(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(3*time.Second + time.Millisecond)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		answer, err := s.coordinator.Generate(ctx, Request{Model: "d", MaxTokens: 5}, nil)
+		if !errors.Is(err, context.DeadlineExceeded) || answer.Worker != "" || answer.Queued < time.Second {
+			t.Fatalf("an overdue worker was used: %+v, %v", answer, err)
+		}
+		if state := s.state(t); state != tesserav1.SessionState_SESSION_STATE_CONNECTED {
+			t.Fatalf("the worker is %s", state)
+		}
+	})
+}
+
+func TestOldOfferDoesNotMarkANewSession(t *testing.T) {
+	s := serve(t)
+	defer s.stop()
+	m := s.coordinator.members
+	now := time.Now()
+	r := request("mac", "run", 1)
+	r.status = serving(4, "d")
+	mustRegister(t, m, now, r, "old")
+	old := offer(m, now, "d", nil)
+	r.attempt = 2
+	mustRegister(t, m, now, r, "new")
+	s.coordinator.expireOffer(old)
+	if offer(m, now, "d", nil) == nil {
+		t.Fatal("an offer to the old session blocked the new one")
+	}
 }

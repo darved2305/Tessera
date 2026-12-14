@@ -154,7 +154,7 @@ func Default() Config {
 			Policy:                "fastest_finish",
 			LearningWindow:        20,
 			QueueTimeoutMS:        30_000,
-			OfferTimeoutMS:        5_000,
+			OfferTimeoutMS:        1_000,
 			API: API{
 				Listen:           DefaultAPIAddress,
 				RequestTimeoutMS: 300_000,

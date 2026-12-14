@@ -88,6 +88,7 @@ func New(config Config, logger *slog.Logger) (*Coordinator, error) {
 		return nil, fmt.Errorf("policy must be %s or %s", scheduler.FastestFinish, scheduler.LeastBusy)
 	}
 	members := newMembership(config.LeaseTimeout, config.Retention, config.MaxWorkers, config.LearningWindow)
+	members.quietAfter = config.HeartbeatInterval * 3 / 2
 	if config.Approvals != nil {
 		approvals, err := config.Approvals()
 		if err != nil {

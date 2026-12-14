@@ -336,6 +336,29 @@ func TestFailedWorkerIsUsedAgainOnlyAfterHeartbeat(t *testing.T) {
 	}
 }
 
+func TestQuietWorkerGetsNoNewWork(t *testing.T) {
+	m := newMembership(testLease, testRetention, 10, 20)
+	m.quietAfter = 3 * time.Second
+	r := request("mac", "run", 1)
+	r.status = serving(4, "d")
+	mustRegister(t, m, start, r, "session")
+	if offer(m, start.Add(3*time.Second), "d", nil) == nil {
+		t.Fatal("a worker that is on time was passed over")
+	}
+	if offer(m, start.Add(3*time.Second+1), "d", nil) != nil {
+		t.Fatal("work went to a worker whose heartbeat is overdue")
+	}
+	if !m.members["mac"].active() || len(m.members["mac"].attempts) != 1 {
+		t.Fatal("an overdue heartbeat ended the session or its running work")
+	}
+	if err := m.heartbeat(start.Add(4*time.Second), "mac", "session", 2, beat(serving(4, "d"))); err != nil {
+		t.Fatal(err)
+	}
+	if offer(m, start.Add(4*time.Second), "d", nil) == nil {
+		t.Fatal("a worker that reported again is not used")
+	}
+}
+
 func TestLosingAWorkerEndsItsAttempts(t *testing.T) {
 	for name, lose := range map[string]func(m *membership){
 		"disconnect": func(m *membership) { m.disconnect("mac", "session") },

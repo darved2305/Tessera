@@ -54,11 +54,13 @@ type member struct {
 	remembered    map[prefix.Key]struct{}
 	reuse         scheduler.Average
 	leavesAt      time.Time
+	ignoredOffer  bool
 	warned        []string
 }
 
 type membership struct {
 	leaseTimeout time.Duration
+	quietAfter   time.Duration
 	retention    time.Duration
 	limit        int
 	members      map[workerID]*member
@@ -110,8 +112,13 @@ func (m *member) ready() bool {
 		m.status.GetHealth() == tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY
 }
 
+func (m *membership) responsive(now time.Time, current *member) bool {
+	overdue := m.quietAfter > 0 && now.Sub(current.lastHeartbeat) > m.quietAfter
+	return !current.ignoredOffer && !overdue
+}
+
 func (m *member) available() bool {
-	return m.ready() &&
+	return m.ready() && !m.ignoredOffer &&
 		int(m.status.GetTotalSlots()) > len(m.attempts)
 }
 
@@ -157,6 +164,7 @@ func (m *membership) heartbeat(now time.Time, worker workerID, session sessionID
 		return err
 	}
 	current.lastHeartbeat = now
+	current.ignoredOffer = false
 	previous := current.status
 	current.status = heartbeat.Status
 	current.refreshProfile(previous)

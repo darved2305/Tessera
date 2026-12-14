@@ -8,12 +8,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
-
-	"encoding/json"
 
 	"github.com/darved2305/Tessera/internal/access"
 	"github.com/darved2305/Tessera/internal/batch"
@@ -59,17 +56,15 @@ func runBatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	if err != nil {
 		return err
 	}
-	done, err := previousResults(*output)
+	results, err := batch.OpenResults(*output, items)
 	if err != nil {
 		return err
 	}
-	pending := slices.DeleteFunc(slices.Clone(items), func(item batch.Item) bool { return done[item.CustomID] })
-
-	results, err := os.OpenFile(*output, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("open results: %w", err)
-	}
 	defer results.Close()
+	if results.Repaired {
+		fmt.Fprintln(stderr, "The last saved result was cut short, so that request is sent again.")
+	}
+	pending := results.Pending()
 	started := time.Now()
 	var (
 		mu       sync.Mutex
@@ -78,36 +73,33 @@ func runBatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	err = batch.Run(ctx, batch.Config{
 		API:         cfg.Batch.API,
 		Key:         key,
+		Run:         results.Run,
 		Client:      &http.Client{},
 		Deadline:    deadline,
 		RetryBase:   config.Milliseconds(cfg.Batch.RetryBaseMS),
 		RetryMax:    config.Milliseconds(cfg.Batch.RetryMaxMS),
 		Concurrency: cfg.Batch.Concurrency,
 	}, pending, func(outcome batch.Outcome) error {
-		line, err := json.Marshal(outcome)
-		if err != nil {
+		if err := results.Record(outcome); err != nil {
 			return err
-		}
-		if _, err := results.Write(append(line, '\n')); err != nil {
-			return fmt.Errorf("write results: %w", err)
 		}
 		mu.Lock()
 		outcomes = append(outcomes, outcome)
 		mu.Unlock()
 		return nil
 	})
-	if syncErr := results.Sync(); err == nil && syncErr != nil {
-		err = fmt.Errorf("save results: %w", syncErr)
-	}
 	if err != nil {
 		return err
 	}
 	report := summarize(items, len(items)-len(pending), outcomes, time.Since(started))
-	settled, err := previousResults(*output)
+	saved, err := results.Check()
 	if err != nil {
 		return err
 	}
-	report.check(items, settled)
+	if err := results.Close(); err != nil {
+		return err
+	}
+	report.check(items, saved)
 	if _, err := io.WriteString(stdout, report.String()); err != nil {
 		return err
 	}
@@ -133,16 +125,4 @@ func readAPIKey(path string) (string, error) {
 		return "", fmt.Errorf("read API key: %w", err)
 	}
 	return strings.TrimSpace(string(content)), nil
-}
-
-func previousResults(path string) (map[string]bool, error) {
-	file, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]bool{}, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("open results: %w", err)
-	}
-	defer file.Close()
-	return batch.Previous(file)
 }

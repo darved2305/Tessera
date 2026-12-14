@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -812,6 +813,9 @@ func TestBatchSurvivesLosingAWorker(t *testing.T) {
 		if response == nil || response["status_code"].(float64) != 200 {
 			t.Fatalf("%s was not answered: %v", id, lines[0])
 		}
+		if digest, _ := response["model_sha256"].(string); digest == "" {
+			t.Fatalf("%s does not say which model file answered: %v", id, lines[0])
+		}
 		byWorker[response["worker"].(string)]++
 		if response["attempts"].(float64) > 1 || lines[0]["tries"].(float64) > 1 {
 			retried++
@@ -835,6 +839,81 @@ func TestBatchSurvivesLosingAWorker(t *testing.T) {
 		t.Fatalf("the rerun added lines: %d", lines)
 	}
 	for _, p := range []*process{survivor, replacement, coordinator} {
+		p.signal(t, syscall.SIGTERM)
+		p.expectExit(t, 0)
+	}
+}
+
+// A batch killed while it writes is resumed, its requests may not change
+// under it, and another batch may use the same IDs.
+func TestBatchResumesAfterItIsKilled(t *testing.T) {
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	worker := startProcess(t, nil, "join", "--simulate", "--simulated-output-rate", "400", "--slots", "2", "--coordinator", address,
+		"--token-file", workerToken(t, address, "mac"), "--id", "mac")
+	awaitWorker(t, address, "mac", "available", func(w *tesserav1.Worker) bool { return w != nil && w.Available })
+	api, _ := apiAddresses.Load(address)
+	input, output := demoBatch(t, "simulated"), filepath.Join(t.TempDir(), "results.jsonl")
+	command := func(input, output string) *exec.Cmd {
+		return tesseraCommand(t, "batch", "--input", input, "--output", output, "--api", "http://"+api.(string), "--api-key-file", stateOf(address)+"/api.key")
+	}
+	saved := func(path string) []byte {
+		content, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return content
+	}
+	for _, kill := range []int{5, 30, 60} {
+		run := command(input, output)
+		if err := run.Start(); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, fmt.Sprintf("%d saved answers", kill), func() bool { return bytes.Count(saved(output), []byte("\n")) >= kill })
+		if kill == 5 {
+			if second, err := command(input, output).CombinedOutput(); err == nil || !strings.Contains(string(second), "another batch is writing") {
+				t.Fatalf("a second batch on the same results: %v: %s", err, second)
+			}
+		}
+		if err := run.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		run.Wait()
+		// A kill rarely lands inside a write, so cut the last line as well.
+		content := saved(output)
+		if err := os.WriteFile(output, content[:len(content)-1-kill], 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := command(input, output).CombinedOutput()
+	if err != nil || !strings.Contains(string(report), "Every request has exactly one answer.") || !strings.Contains(string(report), "cut short") {
+		t.Fatalf("resume: %v: %s", err, report)
+	}
+	outcomes := readOutcomes(t, output)
+	for id, lines := range outcomes {
+		if len(lines) != 1 || lines[0]["response"] == nil {
+			t.Fatalf("%s: %v", id, lines)
+		}
+	}
+	if len(outcomes) != 100 {
+		t.Fatalf("%d of 100 requests have an answer", len(outcomes))
+	}
+
+	changed := filepath.Join(t.TempDir(), "changed.jsonl")
+	if err := os.WriteFile(changed, bytes.Replace(saved(input), []byte("Question 41:"), []byte("Question 14:"), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := saved(output)
+	if report, err := command(changed, output).CombinedOutput(); err == nil || !strings.Contains(string(report), "changed after they were answered (demo-041)") {
+		t.Fatalf("a changed request: %v: %s", err, report)
+	}
+	if !bytes.Equal(before, saved(output)) {
+		t.Fatal("a refused batch changed the results")
+	}
+	// The same IDs with a different request are a new batch, not a conflict.
+	if report, err := command(changed, filepath.Join(t.TempDir(), "other.jsonl")).CombinedOutput(); err != nil || !strings.Contains(string(report), "100 answered now") || !strings.Contains(string(report), ", 0 answers came back from an earlier try") {
+		t.Fatalf("another batch with the same IDs: %v: %s", err, report)
+	}
+	for _, p := range []*process{worker, coordinator} {
 		p.signal(t, syscall.SIGTERM)
 		p.expectExit(t, 0)
 	}

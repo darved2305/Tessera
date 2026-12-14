@@ -16,6 +16,7 @@ type batchReport struct {
 	tries, retried, replayed, moved           int
 	workers                                   map[string]int
 	failures                                  map[string]int
+	models                                    map[string][]string
 	queued, took                              []int64
 	wall                                      time.Duration
 	problem                                   string
@@ -63,24 +64,25 @@ func summarize(items []batch.Item, skipped int, outcomes []batch.Outcome, wall t
 	return r
 }
 
-// check confirms against the results file that every request in the batch
-// has a final answer, and that the file holds no request from elsewhere.
-func (r *batchReport) check(items []batch.Item, settled map[string]bool) {
-	wanted := map[string]bool{}
+// check confirms against the results file, read again from disk, that every
+// request in the batch has one final answer.
+func (r *batchReport) check(items []batch.Item, saved *batch.Saved) {
+	answered := 0
 	for _, item := range items {
-		wanted[item.CustomID] = true
-		if _, found := settled[item.CustomID]; !found {
+		switch {
+		case saved.Answered[item.CustomID]:
+			answered++
+		case !saved.Failed[item.CustomID]:
 			r.missing++
-		}
-	}
-	for id := range settled {
-		if !wanted[id] && r.problem == "" {
-			r.problem = fmt.Sprintf("the results hold request %s, which is not in this batch", id)
 		}
 	}
 	if r.missing > 0 && r.problem == "" {
 		r.problem = fmt.Sprintf("%d requests have no line in the results", r.missing)
 	}
+	if answered != r.skipped+r.answered && r.problem == "" {
+		r.problem = fmt.Sprintf("%d requests were answered but the results hold %d answers", r.skipped+r.answered, answered)
+	}
+	r.models = saved.Models
 }
 
 func (r *batchReport) String() string {
@@ -102,6 +104,11 @@ func (r *batchReport) String() string {
 	}
 	for _, code := range slices.Sorted(maps.Keys(r.failures)) {
 		fmt.Fprintf(&text, "Failed with %s: %d.\n", code, r.failures[code])
+	}
+	for _, name := range slices.Sorted(maps.Keys(r.models)) {
+		if files := r.models[name]; len(files) > 1 {
+			fmt.Fprintf(&text, "Different files answered as %s, see model_sha256 in the results. Request a file by its sha256 to avoid that: %s.\n", name, strings.Join(files, ", "))
+		}
 	}
 	fmt.Fprintf(&text, "Took %s.\n", r.wall.Round(100*time.Millisecond))
 	if r.problem != "" {

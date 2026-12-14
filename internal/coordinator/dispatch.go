@@ -56,8 +56,10 @@ type Answer struct {
 	Reasoning string
 	Event     []byte
 	Worker    string
-	Attempts  int
-	Finished  *tesserav1.Finished
+	// Model is the sha256 of the file that answered.
+	Model    string
+	Attempts int
+	Finished *tesserav1.Finished
 	// Queued is the time spent waiting for a worker over every attempt, and
 	// Predicted what the scheduler expected the final attempt to take.
 	Queued    time.Duration
@@ -115,7 +117,7 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 		answer, err := c.relay(ctx, current, request, func(output *tesserav1.Output) error {
 			return emit(string(current.worker), number, output)
 		})
-		answer.Worker, answer.Attempts = string(current.worker), number
+		answer.Worker, answer.Model, answer.Attempts = string(current.worker), digest, number
 		answer.Queued, answer.Predicted = queued, current.predicted
 		details := []any{"worker", current.worker, "attempt", number, "duration", time.Since(started).Round(time.Millisecond),
 			"predicted", current.predicted.Round(time.Millisecond), "queued", started.Sub(arrived).Round(time.Millisecond)}

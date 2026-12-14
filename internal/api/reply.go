@@ -42,10 +42,12 @@ func identify(w http.ResponseWriter, worker string, attempts int) {
 	w.Header().Set("Tessera-Attempts", strconv.Itoa(attempts))
 }
 
-// identifyAnswer also reports, for an answer sent whole, how long it waited
-// for a worker and how long the scheduler expected it to take.
+// identifyAnswer also reports, for an answer sent whole, the model file that
+// answered, how long it waited for a worker and how long the scheduler
+// expected it to take.
 func identifyAnswer(w http.ResponseWriter, answer coordinator.Answer) {
 	identify(w, answer.Worker, answer.Attempts)
+	w.Header().Set("Tessera-Model-Sha256", answer.Model)
 	w.Header().Set("Tessera-Queued-Ms", strconv.FormatInt(answer.Queued.Milliseconds(), 10))
 	w.Header().Set("Tessera-Predicted-Ms", strconv.FormatInt(answer.Predicted.Milliseconds(), 10))
 }

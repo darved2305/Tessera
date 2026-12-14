@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,9 +32,27 @@ type Item struct {
 	Body     json.RawMessage `json:"body"`
 }
 
+// Fingerprint identifies exactly what is asked, so an answer is never taken
+// for the answer to a different request under the same ID.
+func (item Item) Fingerprint() string {
+	sum := sha256.Sum256([]byte(item.URL + "\n" + string(item.Body)))
+	return hex.EncodeToString(sum[:])
+}
+
+func (item Item) model() string {
+	var body struct {
+		Model string `json:"model"`
+	}
+	json.Unmarshal(item.Body, &body)
+	return body.Model
+}
+
 // Outcome is one line of the output. Every ID gets exactly one per run.
 type Outcome struct {
-	CustomID   string    `json:"custom_id"`
+	CustomID string `json:"custom_id"`
+	// Run names the batch and Request is the request's fingerprint.
+	Run        string    `json:"run"`
+	Request    string    `json:"request_sha256"`
 	Response   *Response `json:"response,omitempty"`
 	Error      *Failure  `json:"error,omitempty"`
 	Tries      int       `json:"tries"`
@@ -43,6 +63,7 @@ type Response struct {
 	StatusCode  int             `json:"status_code"`
 	Body        json.RawMessage `json:"body"`
 	Worker      string          `json:"worker,omitempty"`
+	ModelSHA256 string          `json:"model_sha256,omitempty"`
 	Attempts    int             `json:"attempts,omitempty"`
 	QueuedMS    int64           `json:"queued_ms"`
 	PredictedMS int64           `json:"predicted_ms"`
@@ -103,7 +124,6 @@ func Read(input io.Reader) ([]Item, error) {
 }
 
 func (item Item) check() error {
-	// The API's limit on an Idempotency-Key.
 	if item.CustomID == "" || len(item.CustomID) > 255 || strings.ContainsFunc(item.CustomID, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
 		return errors.New("custom_id must be 1 to 255 visible ASCII characters")
 	}
@@ -123,30 +143,12 @@ func (item Item) check() error {
 	return nil
 }
 
-// Previous reads an earlier output and returns the IDs that already have a
-// final answer, so a rerun only sends the rest.
-func Previous(output io.Reader) (map[string]bool, error) {
-	done := make(map[string]bool)
-	lines := bufio.NewReader(output)
-	for {
-		line, err := lines.ReadBytes('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("read earlier results: %w", err)
-		}
-		var outcome Outcome
-		// A line cut short by a crash does not parse; its ID is sent again.
-		if json.Unmarshal(line, &outcome) == nil && outcome.CustomID != "" {
-			done[outcome.CustomID] = outcome.Succeeded()
-		}
-		if err != nil {
-			return done, nil
-		}
-	}
-}
-
 type Config struct {
-	API    string
-	Key    string
+	API string
+	Key string
+	// Run keeps this batch's requests apart from another batch that happens
+	// to use the same IDs.
+	Run    string
 	Client *http.Client
 	// Deadline is when unanswered items give up. Zero means never.
 	Deadline time.Time
@@ -159,7 +161,7 @@ type Config struct {
 	Concurrency int
 }
 
-// Run sends every item not already done and calls record once per item with
+// Run sends every item and calls record once per item with
 // its final outcome. Items still unanswered at the deadline fail.
 func Run(ctx context.Context, cfg Config, items []Item, record func(Outcome) error) error {
 	ctx, cancel := context.WithCancel(ctx)
@@ -176,7 +178,7 @@ func Run(ctx context.Context, cfg Config, items []Item, record func(Outcome) err
 	)
 	for _, item := range items {
 		if err := limit.acquire(ctx); err != nil {
-			outcome := Outcome{CustomID: item.CustomID, Error: &Failure{Code: "deadline", Message: "the batch deadline passed before it was sent"}}
+			outcome := Outcome{CustomID: item.CustomID, Run: cfg.Run, Request: item.Fingerprint(), Error: &Failure{Code: "deadline", Message: "the batch deadline passed before it was sent"}}
 			mu.Lock()
 			if err := record(outcome); err != nil && firstErr == nil {
 				firstErr = err
@@ -205,7 +207,7 @@ func Run(ctx context.Context, cfg Config, items []Item, record func(Outcome) err
 // Idempotency-Key once when its connection drops before any answer.
 func send(ctx context.Context, cfg Config, item Item, limit *window) Outcome {
 	started := time.Now()
-	outcome := Outcome{CustomID: item.CustomID}
+	outcome := Outcome{CustomID: item.CustomID, Run: cfg.Run, Request: item.Fingerprint()}
 	for {
 		if outcome.Tries > 0 {
 			if err := limit.acquire(ctx); err != nil {
@@ -250,6 +252,13 @@ func send(ctx context.Context, cfg Config, item Item, limit *window) Outcome {
 	}
 }
 
+// key lets the coordinator recognize a request it has already answered. It
+// covers the request itself, so one corrected after a failure is a new one.
+func (cfg Config) key(item Item) string {
+	sum := sha256.Sum256([]byte(cfg.Run + "\n" + item.CustomID + "\n" + item.Fingerprint()))
+	return hex.EncodeToString(sum[:])
+}
+
 func try(ctx context.Context, cfg Config, item Item) (*Response, time.Duration, error) {
 	request, err := http.NewRequestWithContext(ctx, item.Method, strings.TrimSuffix(cfg.API, "/")+item.URL, bytes.NewReader(item.Body))
 	if err != nil {
@@ -257,7 +266,7 @@ func try(ctx context.Context, cfg Config, item Item) (*Response, time.Duration, 
 	}
 	request.Header.Set("Authorization", "Bearer "+cfg.Key)
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Idempotency-Key", item.CustomID)
+	request.Header.Set("Idempotency-Key", cfg.key(item))
 	answer, err := cfg.Client.Do(request)
 	if err != nil {
 		return nil, 0, err
@@ -278,6 +287,7 @@ func try(ctx context.Context, cfg Config, item Item) (*Response, time.Duration, 
 		StatusCode:  answer.StatusCode,
 		Body:        body,
 		Worker:      answer.Header.Get("Tessera-Worker"),
+		ModelSHA256: answer.Header.Get("Tessera-Model-Sha256"),
 		Attempts:    int(number("Tessera-Attempts")),
 		QueuedMS:    number("Tessera-Queued-Ms"),
 		PredictedMS: number("Tessera-Predicted-Ms"),

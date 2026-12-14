@@ -29,7 +29,7 @@ func (fakeGenerator) Models() []*tesserav1.Model {
 }
 
 func hello(_ context.Context, request coordinator.Request, emit coordinator.Emit) (coordinator.Answer, error) {
-	answer := coordinator.Answer{Worker: "mac", Attempts: 2, Queued: 1500 * time.Millisecond, Predicted: 250 * time.Millisecond, Finished: &tesserav1.Finished{FinishReason: "stop", PromptTokens: 3, GeneratedTokens: 2}}
+	answer := coordinator.Answer{Worker: "mac", Model: "d", Attempts: 2, Queued: 1500 * time.Millisecond, Predicted: 250 * time.Millisecond, Finished: &tesserav1.Finished{FinishReason: "stop", PromptTokens: 3, GeneratedTokens: 2}}
 	if !request.Stream {
 		answer.Text = "héllo 世界"
 		return answer, nil
@@ -95,7 +95,8 @@ func TestCompleteAnswer(t *testing.T) {
 		t.Fatalf("unexpected answer: %s", content)
 	}
 	if response.Header.Get("Tessera-Worker") != "mac" || response.Header.Get("Tessera-Attempts") != "2" ||
-		response.Header.Get("Tessera-Queued-Ms") != "1500" || response.Header.Get("Tessera-Predicted-Ms") != "250" {
+		response.Header.Get("Tessera-Queued-Ms") != "1500" || response.Header.Get("Tessera-Predicted-Ms") != "250" ||
+		response.Header.Get("Tessera-Model-Sha256") != "d" {
 		t.Fatalf("unexpected headers: %v", response.Header)
 	}
 }

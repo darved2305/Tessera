@@ -2,8 +2,8 @@ package batch
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +14,7 @@ import (
 )
 
 func line(id string) string {
-	return fmt.Sprintf(`{"custom_id":%q,"method":"POST","url":"/v1/chat/completions","body":{"model":"m","messages":[{"role":"user","content":"hi"}]}}`, id)
+	return fmt.Sprintf(`{"custom_id":%q,"method":"POST","url":"/v1/chat/completions","body":{"model":"m","messages":[{"role":"user","content":"hi"}],"user":%[1]q}}`, id)
 }
 
 func items(t *testing.T, count int) []Item {
@@ -42,7 +42,7 @@ func TestReadChecksTheWholeFile(t *testing.T) {
 		"long id":         line(strings.Repeat("i", 256)),
 		"wrong method":    strings.Replace(line("a"), "POST", "GET", 1),
 		"unknown path":    strings.Replace(line("a"), "/v1/chat/completions", "/v1/embeddings", 1),
-		"body not object": strings.Replace(line("a"), `"body":{"model":"m","messages":[{"role":"user","content":"hi"}]}`, `"body":[1]`, 1),
+		"body not object": strings.Replace(line("a"), `"body":{"model":"m","messages":[{"role":"user","content":"hi"}],"user":"a"}`, `"body":[1]`, 1),
 		"streaming":       strings.Replace(line("a"), `"model":"m"`, `"model":"m","stream":true`, 1),
 		"unknown field":   strings.Replace(line("a"), `"method"`, `"extra":1,"method"`, 1),
 		"not json":        "{",
@@ -53,18 +53,6 @@ func TestReadChecksTheWholeFile(t *testing.T) {
 	}
 	if read, err := Read(strings.NewReader(strings.Replace(line("a"), `"model":"m"`, `"model":"m","stream":false`, 1))); err != nil || len(read) != 1 {
 		t.Fatalf("stream false was refused: %v", err)
-	}
-}
-
-func TestPreviousSkipsOnlyAnsweredIDs(t *testing.T) {
-	results := `{"custom_id":"done","response":{"status_code":200,"body":{}},"tries":1}
-{"custom_id":"failed","error":{"code":"503","message":"x"},"tries":3}
-{"custom_id":"later","response":{"status_code":503,"body":{}},"tries":1}
-{"custom_id":"later","response":{"status_code":200,"body":{}},"tries":1}
-{"custom_id":"cut","resp`
-	done, err := Previous(strings.NewReader(results))
-	if err != nil || !done["done"] || done["failed"] || !done["later"] || len(done) != 3 {
-		t.Fatalf("got %v, %v", done, err)
 	}
 }
 
@@ -91,12 +79,15 @@ func (f *flaky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"message":"queue is full"}}`, http.StatusTooManyRequests)
 		return
 	}
-	key := r.Header.Get("Idempotency-Key")
-	io.Copy(io.Discard, r.Body)
+	var body struct {
+		User string `json:"user"`
+	}
+	json.NewDecoder(r.Body).Decode(&body)
+	key := body.User
 	f.mu.Lock()
 	f.tries[key]++
 	try := f.tries[key]
-	f.keys[key] = true
+	f.keys[r.Header.Get("Idempotency-Key")] = true
 	f.mu.Unlock()
 	time.Sleep(5 * time.Millisecond)
 	switch {

@@ -15,6 +15,7 @@ import (
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 	"github.com/darved2305/Tessera/internal/coordinator"
+	"github.com/darved2305/Tessera/internal/jobs"
 	"github.com/darved2305/Tessera/internal/prefix"
 )
 
@@ -33,6 +34,8 @@ type Config struct {
 	IdleTimeout     time.Duration
 	ResultBytes     int
 	ResultAge       time.Duration
+	BatchBytes      int64
+	BatchMaxAge     time.Duration
 }
 
 type generator interface {
@@ -46,6 +49,7 @@ type API struct {
 	authorize func(header string) bool
 	logger    *slog.Logger
 	results   *results
+	saved     *jobs.Runner
 }
 
 func New(config Config, generator generator, authorize func(string) bool, logger *slog.Logger) *API {
@@ -62,6 +66,9 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /v1/chat/completions", a.authenticated(a.idempotent(a.complete)))
 	mux.Handle("POST /v1/messages", a.authenticated(a.idempotent(a.createMessage)))
 	mux.Handle("POST /v1/messages/count_tokens", a.authenticated(a.idempotent(a.countTokens)))
+	if a.saved != nil {
+		a.handleBatches(mux)
+	}
 	return mux
 }
 

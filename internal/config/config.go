@@ -59,6 +59,18 @@ type Serve struct {
 	KeptTurns             int    `json:"kept_turns"`
 	RereadTokens          int    `json:"explain_reread_tokens"`
 	API                   API    `json:"api"`
+	Jobs                  Jobs   `json:"saved_batches"`
+}
+
+type Jobs struct {
+	MaxInputMB      int `json:"max_input_mb"`
+	MaxStoredMB     int `json:"max_stored_mb"`
+	KeepHours       int `json:"keep_hours"`
+	GiveUpHours     int `json:"give_up_hours"`
+	MaxTries        int `json:"max_tries"`
+	RetryBaseMS     int `json:"retry_base_ms"`
+	RetryMaxMS      int `json:"retry_max_ms"`
+	CheckIntervalMS int `json:"check_interval_ms"`
 }
 
 type API struct {
@@ -171,6 +183,16 @@ func Default() Config {
 				IdleTimeoutMS:    120_000,
 				ResultMB:         64,
 				ResultMinutes:    1_440,
+			},
+			Jobs: Jobs{
+				MaxInputMB:      64,
+				MaxStoredMB:     4_096,
+				KeepHours:       168,
+				GiveUpHours:     168,
+				MaxTries:        5,
+				RetryBaseMS:     250,
+				RetryMaxMS:      10_000,
+				CheckIntervalMS: 200,
 			},
 		},
 		Join: Join{
@@ -294,19 +316,29 @@ func (j Join) Validate() error {
 }
 
 func (s Serve) Validate() error {
+	if s.Jobs.RetryMaxMS < s.Jobs.RetryBaseMS {
+		return errors.New("serve saved_batches retry_max_ms must be at least retry_base_ms")
+	}
 	return positive(map[string]int{
-		"serve registration_timeout_ms":  s.RegistrationTimeoutMS,
-		"serve shutdown_timeout_ms":      s.ShutdownTimeoutMS,
-		"serve queue_timeout_ms":         s.QueueTimeoutMS,
-		"serve offer_timeout_ms":         s.OfferTimeoutMS,
-		"serve api request_timeout_ms":   s.API.RequestTimeoutMS,
-		"serve api write_timeout_ms":     s.API.WriteTimeoutMS,
-		"serve api max_output_tokens":    s.API.MaxOutputTokens,
-		"serve api max_messages":         s.API.MaxMessages,
-		"serve api header_timeout_ms":    s.API.HeaderTimeoutMS,
-		"serve api idle_timeout_ms":      s.API.IdleTimeoutMS,
-		"serve api kept_results_mb":      s.API.ResultMB,
-		"serve api kept_results_minutes": s.API.ResultMinutes,
+		"serve saved_batches max_input_mb":      s.Jobs.MaxInputMB,
+		"serve saved_batches max_stored_mb":     s.Jobs.MaxStoredMB,
+		"serve saved_batches keep_hours":        s.Jobs.KeepHours,
+		"serve saved_batches give_up_hours":     s.Jobs.GiveUpHours,
+		"serve saved_batches max_tries":         s.Jobs.MaxTries,
+		"serve saved_batches retry_base_ms":     s.Jobs.RetryBaseMS,
+		"serve saved_batches check_interval_ms": s.Jobs.CheckIntervalMS,
+		"serve registration_timeout_ms":         s.RegistrationTimeoutMS,
+		"serve shutdown_timeout_ms":             s.ShutdownTimeoutMS,
+		"serve queue_timeout_ms":                s.QueueTimeoutMS,
+		"serve offer_timeout_ms":                s.OfferTimeoutMS,
+		"serve api request_timeout_ms":          s.API.RequestTimeoutMS,
+		"serve api write_timeout_ms":            s.API.WriteTimeoutMS,
+		"serve api max_output_tokens":           s.API.MaxOutputTokens,
+		"serve api max_messages":                s.API.MaxMessages,
+		"serve api header_timeout_ms":           s.API.HeaderTimeoutMS,
+		"serve api idle_timeout_ms":             s.API.IdleTimeoutMS,
+		"serve api kept_results_mb":             s.API.ResultMB,
+		"serve api kept_results_minutes":        s.API.ResultMinutes,
 	})
 }
 

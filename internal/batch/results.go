@@ -59,7 +59,7 @@ func check(input io.Reader, items []Item) (*Saved, error) {
 				changed = append(changed, outcome.CustomID)
 			default:
 				saved.Answered[outcome.CustomID] = true
-				saved.addModel(item.model(), outcome.Response.ModelSHA256)
+				saved.addModel(item.Model(), outcome.Response.ModelSHA256)
 			}
 		}
 		if !last {

@@ -14,6 +14,7 @@ import (
 	"github.com/darved2305/Tessera/internal/api"
 	"github.com/darved2305/Tessera/internal/config"
 	"github.com/darved2305/Tessera/internal/coordinator"
+	"github.com/darved2305/Tessera/internal/jobs"
 	"github.com/darved2305/Tessera/internal/scheduler"
 )
 
@@ -71,6 +72,11 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 	if names, enforced, err := access.ApprovedModels(directory); err == nil && enforced {
 		logger.Info("only approved models are served", "approved", len(names))
 	}
+	saved, err := jobs.Open(directory, int64(cfg.Serve.Jobs.MaxStoredMB)<<20)
+	if err != nil {
+		return err
+	}
+	defer saved.Close()
 	listener, err := net.Listen("tcp", cfg.Serve.Listen)
 	if err != nil {
 		return fmt.Errorf("listen for workers: %w", err)
@@ -97,7 +103,27 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 		IdleTimeout:     config.Milliseconds(cfg.Serve.API.IdleTimeoutMS),
 		ResultBytes:     cfg.Serve.API.ResultMB << 20,
 		ResultAge:       time.Duration(cfg.Serve.API.ResultMinutes) * time.Minute,
+		BatchBytes:      int64(cfg.Serve.Jobs.MaxInputMB) << 20,
+		BatchMaxAge:     time.Duration(cfg.Serve.Jobs.GiveUpHours) * time.Hour,
 	}, c, credentials.AuthorizeAPI, logger)
+	runner := jobs.NewRunner(saved, handler.Execute, c.Load, jobs.Config{
+		MaxTries:  cfg.Serve.Jobs.MaxTries,
+		RetryBase: config.Milliseconds(cfg.Serve.Jobs.RetryBaseMS),
+		RetryMax:  config.Milliseconds(cfg.Serve.Jobs.RetryMaxMS),
+		Interval:  config.Milliseconds(cfg.Serve.Jobs.CheckIntervalMS),
+		KeepFor:   time.Duration(cfg.Serve.Jobs.KeepHours) * time.Hour,
+	}, logger)
+	handler.UseBatches(runner)
+	batchesCtx, stopBatches := context.WithCancel(ctx)
+	batchesStopped := make(chan struct{})
+	go func() {
+		defer close(batchesStopped)
+		runner.Run(batchesCtx)
+	}()
+	defer func() {
+		stopBatches()
+		<-batchesStopped
+	}()
 	workersCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopWorkers()
 	apiFinished := make(chan error, 1)

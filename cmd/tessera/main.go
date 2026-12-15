@@ -31,6 +31,7 @@ Usage:
   tessera token create --id NAME    issue a worker token, also revoke and list
   tessera model approve FILE        allow workers to serve a model file, also revoke and list
   tessera batch --input FILE        send a file of requests, each answered once, and report on all
+  tessera batch submit --input FILE hand a file to the coordinator and leave, also list, fetch and cancel
   tessera check [flags]             test that a coding tool will work before starting it
   tessera version                   print the source revision and platform
 

@@ -19,6 +19,11 @@ import (
 )
 
 func runBatch(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 {
+		if saved := savedCommands[args[0]]; saved != nil {
+			return saved(ctx, args[1:], stdout, stderr)
+		}
+	}
 	cfg := config.Default()
 	flags := newFlags("batch", &cfg, stderr)
 	input := flags.String("input", "", "requests `file`, one JSON line each in the OpenAI batch format")

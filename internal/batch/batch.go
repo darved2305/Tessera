@@ -33,7 +33,7 @@ func (item Item) Fingerprint() string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (item Item) model() string {
+func (item Item) Model() string {
 	var body struct {
 		Model string `json:"model"`
 	}
@@ -198,7 +198,7 @@ func send(ctx context.Context, cfg Config, item Item, limit *window) Outcome {
 			limit.shrink()
 		}
 		limit.release()
-		if err == nil && !retryable(response.StatusCode) {
+		if err == nil && !Retryable(response.StatusCode) {
 			outcome.Response, outcome.Error = response, nil
 			limit.grow()
 			return outcome
@@ -207,14 +207,14 @@ func send(ctx context.Context, cfg Config, item Item, limit *window) Outcome {
 		if err != nil {
 			failure.Message = err.Error()
 		} else {
-			failure.Code, failure.Message = strconv.Itoa(response.StatusCode), summary(response.Body)
+			failure.Code, failure.Message = strconv.Itoa(response.StatusCode), response.Problem()
 		}
 		if err != nil && ctx.Err() != nil && outcome.Error != nil {
 			failure = outcome.Error
 		}
 		outcome.Error = failure
 		if wait <= 0 {
-			wait = backoff(cfg.RetryBase, cfg.RetryMax, outcome.Tries)
+			wait = Backoff(cfg.RetryBase, cfg.RetryMax, outcome.Tries)
 		}
 		select {
 		case <-ctx.Done():
@@ -247,28 +247,31 @@ func try(ctx context.Context, cfg Config, item Item) (*Response, time.Duration, 
 	if err != nil {
 		return nil, 0, err
 	}
+	seconds, _ := strconv.Atoi(answer.Header.Get("Retry-After"))
+	return NewResponse(answer.StatusCode, answer.Header, body), time.Duration(seconds) * time.Second, nil
+}
+
+func NewResponse(status int, header http.Header, body []byte) *Response {
 	if !json.Valid(body) {
 		body, _ = json.Marshal(string(body))
 	}
 	number := func(name string) int64 {
-		value, _ := strconv.ParseInt(answer.Header.Get(name), 10, 64)
+		value, _ := strconv.ParseInt(header.Get(name), 10, 64)
 		return value
 	}
-	response := &Response{
-		StatusCode:  answer.StatusCode,
+	return &Response{
+		StatusCode:  status,
 		Body:        body,
-		Worker:      answer.Header.Get("Tessera-Worker"),
-		ModelSHA256: answer.Header.Get("Tessera-Model-Sha256"),
+		Worker:      header.Get("Tessera-Worker"),
+		ModelSHA256: header.Get("Tessera-Model-Sha256"),
 		Attempts:    int(number("Tessera-Attempts")),
 		QueuedMS:    number("Tessera-Queued-Ms"),
 		PredictedMS: number("Tessera-Predicted-Ms"),
-		Replayed:    answer.Header.Get("Idempotent-Replayed") == "true",
+		Replayed:    header.Get("Idempotent-Replayed") == "true",
 	}
-	wait := time.Duration(number("Retry-After")) * time.Second
-	return response, wait, nil
 }
 
-func retryable(status int) bool {
+func Retryable(status int) bool {
 	switch status {
 	case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway,
 		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
@@ -277,21 +280,21 @@ func retryable(status int) bool {
 	return false
 }
 
-func backoff(base, most time.Duration, tries int) time.Duration {
+func Backoff(base, most time.Duration, tries int) time.Duration {
 	ceiling := min(base<<min(tries-1, 30), most)
 	return time.Duration(rand.Int64N(int64(ceiling)) + 1)
 }
 
-func summary(body json.RawMessage) string {
+func (r Response) Problem() string {
 	var parsed struct {
 		Error struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if json.Unmarshal(body, &parsed) == nil && parsed.Error.Message != "" {
+	if json.Unmarshal(r.Body, &parsed) == nil && parsed.Error.Message != "" {
 		return parsed.Error.Message
 	}
-	return string(body)
+	return string(r.Body)
 }
 
 type window struct {

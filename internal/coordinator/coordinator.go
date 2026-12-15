@@ -195,6 +195,19 @@ func (c *Coordinator) ListWorkers(context.Context, *tesserav1.ListWorkersRequest
 	return &tesserav1.ListWorkersResponse{Workers: c.members.list(time.Now())}, nil
 }
 
+func (c *Coordinator) Load() (slots, wanted int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	for _, current := range c.members.members {
+		if current.ready() && c.members.responsive(now, current) {
+			slots += int(current.status.GetTotalSlots())
+			wanted += len(current.attempts)
+		}
+	}
+	return slots, wanted + len(c.waiting)
+}
+
 func (c *Coordinator) ListTurns(context.Context, *tesserav1.ListTurnsRequest) (*tesserav1.ListTurnsResponse, error) {
 	return &tesserav1.ListTurnsResponse{Enabled: c.config.KeptTurns > 0, Turns: c.turns.list(time.Now())}, nil
 }

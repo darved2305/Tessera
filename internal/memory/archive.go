@@ -133,7 +133,7 @@ func (a *archive) keys() []prefix.Key {
 func (a *archive) find(wanted []prefix.Boundary, betterThan int) *entry {
 	var best *entry
 	for _, saved := range a.entries {
-		if bytes := commonBytes(saved.Boundaries, wanted); bytes > betterThan {
+		if bytes, _ := prefix.Shared(saved.Boundaries, wanted); bytes > betterThan {
 			best, betterThan = saved, bytes
 		}
 	}
@@ -180,7 +180,7 @@ func (a *archive) commit(now time.Time, saved *entry) error {
 	a.writes = append(a.writes, write{at: now, bytes: saved.Bytes})
 	a.bytesPerToken = float64(saved.Bytes) / float64(saved.Tokens)
 	a.removeWhere(func(old *entry) bool {
-		return len(old.Boundaries) <= len(saved.Boundaries) && commonBytes(old.Boundaries, saved.Boundaries) == old.Boundaries[len(old.Boundaries)-1].Bytes
+		return len(old.Boundaries) <= len(saved.Boundaries) && old.Boundaries[len(old.Boundaries)-1].Key == saved.Boundaries[len(old.Boundaries)-1].Key
 	})
 	a.entries = append(a.entries, saved)
 	a.shrink(0)

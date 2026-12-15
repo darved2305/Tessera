@@ -53,6 +53,8 @@ type Config struct {
 	Policy              scheduler.Policy
 	LearningWindow      int
 	MaxHeadStart        time.Duration
+	KeptTurns           int
+	RereadTokens        int
 	Approvals           func() (Approvals, error)
 }
 
@@ -65,6 +67,7 @@ type Coordinator struct {
 	mu      sync.Mutex
 	members *membership
 	waiting []*waiter
+	turns   *turns
 	closing context.Context
 	close   context.CancelCauseFunc
 	streams sync.WaitGroup
@@ -89,6 +92,9 @@ func New(config Config, logger *slog.Logger) (*Coordinator, error) {
 	if config.MaxHeadStart < 0 {
 		return nil, errors.New("the head start of running conversations must not be negative")
 	}
+	if config.KeptTurns < 0 || config.KeptTurns > MostKeptTurns || config.KeptTurns > 0 && config.RereadTokens < 1 {
+		return nil, fmt.Errorf("kept turns must be 0 to %d and the smallest reread to explain must be positive", MostKeptTurns)
+	}
 	if config.Policy != scheduler.FastestFinish && config.Policy != scheduler.LeastBusy {
 		return nil, fmt.Errorf("policy must be %s or %s", scheduler.FastestFinish, scheduler.LeastBusy)
 	}
@@ -106,6 +112,7 @@ func New(config Config, logger *slog.Logger) (*Coordinator, error) {
 		config:  config,
 		logger:  logger,
 		members: members,
+		turns:   newTurns(config.KeptTurns),
 		closing: closing,
 		close:   cancel,
 	}, nil
@@ -186,6 +193,10 @@ func (c *Coordinator) ListWorkers(context.Context, *tesserav1.ListWorkersRequest
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return &tesserav1.ListWorkersResponse{Workers: c.members.list(time.Now())}, nil
+}
+
+func (c *Coordinator) ListTurns(context.Context, *tesserav1.ListTurnsRequest) (*tesserav1.ListTurnsResponse, error) {
+	return &tesserav1.ListTurnsResponse{Enabled: c.config.KeptTurns > 0, Turns: c.turns.list(time.Now())}, nil
 }
 
 func (c *Coordinator) Connect(stream grpc.BidiStreamingServer[tesserav1.ConnectRequest, tesserav1.ConnectResponse]) error {

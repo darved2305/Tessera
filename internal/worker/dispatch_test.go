@@ -14,6 +14,8 @@ import (
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 	"github.com/darved2305/Tessera/internal/coordinator"
 	"github.com/darved2305/Tessera/internal/engine"
+	"github.com/darved2305/Tessera/internal/memory"
+	"github.com/darved2305/Tessera/internal/prefix"
 )
 
 type scriptedRunner struct {
@@ -580,5 +582,58 @@ func TestDeadlineIsRecognisedWhateverTheEngineSays(t *testing.T) {
 			t.Fatalf("the worker's deadline was reported as %v", r.err)
 		}
 		w.leave(t)
+	})
+}
+
+type forgetfulRunner struct {
+	Simulation
+	opened time.Time
+	asked  prefix.Key
+}
+
+func (r *forgetfulRunner) Age() time.Duration { return time.Since(r.opened) }
+
+func (r *forgetfulRunner) Find(key prefix.Key) memory.Place {
+	r.asked = key
+	return memory.Gone
+}
+
+func TestSlowAnswerIsNotMistakenForARestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var wire network
+		c := startCluster(t, &wire)
+		defer c.stop()
+		runner := &forgetfulRunner{Simulation: Simulation{1000, 10}, opened: time.Now()}
+		worker := startWorker(t, &wire, "mac", "1", running(runner, 1))
+		c.expect(t, "mac", connected)
+		messages := []*tesserav1.ChatMessage{{Role: "user", Content: strings.Repeat("word ", 50)}}
+		ask := func() *tesserav1.Turn {
+			t.Helper()
+			if _, err := c.coordinator.Generate(t.Context(), coordinator.Request{Model: "model", Messages: messages, MaxTokens: 100}, nil); err != nil {
+				t.Fatal(err)
+			}
+			messages = append(messages, &tesserav1.ChatMessage{Role: "assistant", Content: "ok"}, &tesserav1.ChatMessage{Role: "user", Content: "more"})
+			listed, err := c.coordinator.ListTurns(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return listed.Turns[len(listed.Turns)-1]
+		}
+		if first := ask(); first.Cause != tesserav1.Cause_CAUSE_UNSPECIFIED {
+			t.Fatalf("got %v", first)
+		}
+		if second := ask(); second.Cause != tesserav1.Cause_CAUSE_PUSHED_OUT || second.Number != 2 {
+			t.Fatalf("got %v", second)
+		}
+		var chain prefix.Chain
+		if want := chain.Add("user", strings.Repeat("word ", 50)); runner.asked != want.Key {
+			t.Error("the worker was asked about another turn")
+		}
+		time.Sleep(time.Second)
+		runner.opened = time.Now()
+		if third := ask(); third.Cause != tesserav1.Cause_CAUSE_RESTARTED {
+			t.Fatalf("got %v", third)
+		}
+		worker.leave(t)
 	})
 }

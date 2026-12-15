@@ -139,7 +139,7 @@ func (c *Coordinator) authorize(ctx context.Context, method string) (context.Con
 		return ctx, nil
 	case tesserav1.WorkerService_Connect_FullMethodName, tesserav1.WorkerService_Run_FullMethodName:
 		worker = true
-	case tesserav1.ClusterService_ListWorkers_FullMethodName:
+	case tesserav1.ClusterService_ListWorkers_FullMethodName, tesserav1.ClusterService_ListTurns_FullMethodName:
 	default:
 		return ctx, status.Error(codes.PermissionDenied, "method is not available")
 	}

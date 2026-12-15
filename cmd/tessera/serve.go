@@ -57,6 +57,8 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 		LearningWindow:      cfg.Serve.LearningWindow,
 		QueueTimeout:        config.Milliseconds(cfg.Serve.QueueTimeoutMS),
 		MaxHeadStart:        config.Milliseconds(cfg.Serve.MaxHeadStartMS),
+		KeptTurns:           cfg.Serve.KeptTurns,
+		RereadTokens:        cfg.Serve.RereadTokens,
 		OfferTimeout:        config.Milliseconds(cfg.Serve.OfferTimeoutMS),
 		Approvals: func() (coordinator.Approvals, error) {
 			names, enforced, err := access.ApprovedModels(directory)

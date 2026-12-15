@@ -45,3 +45,47 @@ func (k *Key) UnmarshalText(text []byte) error {
 	*k = Key(decoded)
 	return nil
 }
+
+type Conversation struct {
+	Boundaries []Boundary
+	Returning  bool
+	headBytes  int
+}
+
+func NewConversation(boundaries []Boundary, parts []Part) Conversation {
+	c := Conversation{Boundaries: boundaries}
+	spoken, messages := false, 0
+	for _, part := range parts {
+		if part.Group != Messages {
+			continue
+		}
+		c.Returning = c.Returning || part.Role == AssistantRole
+		spoken = spoken || part.Role != SystemRole
+		if spoken {
+			messages++
+		}
+	}
+	if head := len(boundaries) - messages; head > 0 {
+		c.headBytes = boundaries[head-1].Bytes
+	}
+	return c
+}
+
+func (c Conversation) CanReplace(known []Boundary) (shared, lost int, worthwhile bool) {
+	shared, lost = Shared(known, c.Boundaries)
+	pushedOut := c.Returning && shared <= c.headBytes
+	return shared, lost, shared > lost && !pushedOut
+}
+
+func Shared(known, wanted []Boundary) (shared, rest int) {
+	if len(known) == 0 {
+		return 0, 0
+	}
+	for i := range min(len(known), len(wanted)) {
+		if known[i].Key != wanted[i].Key {
+			break
+		}
+		shared = known[i].Bytes
+	}
+	return shared, known[len(known)-1].Bytes - shared
+}

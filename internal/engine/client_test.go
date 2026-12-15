@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -116,5 +117,44 @@ func TestReasoningIsReportedSeparately(t *testing.T) {
 	_, err := client.Chat(t.Context(), ChatRequest{Reasoning: func(text string) error { thought += text; return nil }}, func(text string) error { answer += text; return nil })
 	if err != nil || thought != "hmm" || answer != "yes" {
 		t.Fatalf("got thought %q and answer %q, %v", thought, answer, err)
+	}
+}
+
+func TestMatchingTokensComparesRenderedPrompts(t *testing.T) {
+	var fail string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if r.URL.Path == "/apply-template" {
+			json.NewEncoder(w).Encode(map[string]string{"prompt": "<" + body["text"] + ">"})
+			return
+		}
+		tokens := []int{}
+		for _, letter := range body["content"] {
+			tokens = append(tokens, int(letter))
+		}
+		json.NewEncoder(w).Encode(map[string]any{"tokens": tokens})
+	}))
+	defer server.Close()
+	client := newClient(server.URL, "key", time.Second)
+	for _, test := range []struct {
+		earlier, current string
+		want             int
+	}{{"same", "same", 6}, {"same", "same and more", 5}, {"one", "two", 1}, {"longer than", "long", 5}} {
+		got, err := client.MatchingTokens(t.Context(), map[string]any{"text": test.earlier}, map[string]any{"text": test.current})
+		if err != nil || got != test.want {
+			t.Errorf("%q and %q share %d tokens, want %d, %v", test.earlier, test.current, got, test.want, err)
+		}
+	}
+	for _, fail = range []string{"/apply-template", "/tokenize"} {
+		if _, err := client.MatchingTokens(t.Context(), map[string]any{}, map[string]any{}); err == nil {
+			t.Errorf("a failure of %s was ignored", fail)
+		}
 	}
 }

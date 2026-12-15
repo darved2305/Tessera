@@ -41,6 +41,9 @@ func (pretendEngine) Forward(context.Context, engine.ForwardRequest, func(engine
 }
 func (pretendEngine) SaveSlot(context.Context, int, string) error    { return nil }
 func (pretendEngine) RestoreSlot(context.Context, int, string) error { return nil }
+func (pretendEngine) MatchingTokens(context.Context, map[string]any, map[string]any) (int, error) {
+	return 0, nil
+}
 
 type routed struct {
 	first, total time.Duration

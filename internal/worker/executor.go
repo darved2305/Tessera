@@ -15,6 +15,7 @@ import (
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 	"github.com/darved2305/Tessera/internal/engine"
+	"github.com/darved2305/Tessera/internal/memory"
 	"github.com/darved2305/Tessera/internal/prefix"
 	"github.com/darved2305/Tessera/internal/scheduler"
 )
@@ -25,6 +26,11 @@ type chatRunner interface {
 
 type rememberer interface {
 	Keys() []prefix.Key
+}
+
+type finder interface {
+	Find(key prefix.Key) memory.Place
+	Age() time.Duration
 }
 
 type executor struct {
@@ -235,6 +241,7 @@ func (e *executor) run(ctx context.Context, client tesserav1.WorkerServiceClient
 	request := chatRequest(start)
 	request.Reasoning = func(text string) error { return send(&tesserav1.Output{Reasoning: text}) }
 	startedWith := len(e.activeAttempts())
+	earlierTurn := findEarlier(runner, start.EarlierTurn)
 	var result engine.Result
 	if start.Api == tesserav1.API_API_UNSPECIFIED {
 		result, err = runner.Chat(ctx, request, func(text string) error { return send(&tesserav1.Output{Text: text}) })
@@ -245,11 +252,30 @@ func (e *executor) run(ctx context.Context, client tesserav1.WorkerServiceClient
 		e.learn(startedWith, result.Timings)
 	}
 	release()
-	if err := finish(stream, describeResult(result, err, ctx.Err())); err != nil {
+	finished := describeResult(result, err, ctx.Err())
+	finished.EarlierTurn = earlierTurn
+	if known, supported := runner.(finder); supported {
+		finished.MemoryAgeMs = uint64(known.Age().Milliseconds())
+	}
+	if err := finish(stream, finished); err != nil {
 		return err
 	}
 	<-stream.Context().Done()
 	return nil
+}
+
+func findEarlier(runner chatRunner, key []byte) tesserav1.Place {
+	known, supported := runner.(finder)
+	if !supported || len(key) != prefix.KeyBytes {
+		return tesserav1.Place_PLACE_UNSPECIFIED
+	}
+	return map[memory.Place]tesserav1.Place{
+		memory.InSlot:   tesserav1.Place_PLACE_SLOT,
+		memory.OnDisk:   tesserav1.Place_PLACE_DISK,
+		memory.InUse:    tesserav1.Place_PLACE_BUSY,
+		memory.Branched: tesserav1.Place_PLACE_BRANCHED,
+		memory.Gone:     tesserav1.Place_PLACE_GONE,
+	}[known.Find(prefix.Key(key))]
 }
 
 type forwarder interface {
@@ -290,7 +316,7 @@ func chatRequest(start *tesserav1.Start) engine.ChatRequest {
 func describeResult(result engine.Result, err, stopped error) *tesserav1.Finished {
 	if err == nil {
 		timings := result.Timings
-		return &tesserav1.Finished{
+		finished := &tesserav1.Finished{
 			Outcome:            tesserav1.Outcome_OUTCOME_COMPLETED,
 			FinishReason:       result.FinishReason,
 			PromptTokens:       uint32(timings.CachedPromptTokens + timings.ProcessedPromptTokens),
@@ -299,6 +325,11 @@ func describeResult(result engine.Result, err, stopped error) *tesserav1.Finishe
 			PromptMs:           timings.PromptMS,
 			GenerationMs:       timings.GenerationMS,
 		}
+		if result.MatchingTokens != nil {
+			matching := uint32(*result.MatchingTokens)
+			finished.MatchingPromptTokens = &matching
+		}
+		return finished
 	}
 	outcome := tesserav1.Outcome_OUTCOME_FAILED
 	if refused, ok := errors.AsType[*engine.StatusError](err); ok && refused.Status >= 400 && refused.Status < 500 {

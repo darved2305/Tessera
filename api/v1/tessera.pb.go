@@ -131,6 +131,64 @@ func (Outcome) EnumDescriptor() ([]byte, []int) {
 	return file_api_v1_tessera_proto_rawDescGZIP(), []int{1}
 }
 
+type Place int32
+
+const (
+	Place_PLACE_UNSPECIFIED Place = 0
+	Place_PLACE_SLOT        Place = 1
+	Place_PLACE_DISK        Place = 2
+	Place_PLACE_BUSY        Place = 3
+	Place_PLACE_GONE        Place = 4
+	Place_PLACE_BRANCHED    Place = 5
+)
+
+// Enum value maps for Place.
+var (
+	Place_name = map[int32]string{
+		0: "PLACE_UNSPECIFIED",
+		1: "PLACE_SLOT",
+		2: "PLACE_DISK",
+		3: "PLACE_BUSY",
+		4: "PLACE_GONE",
+		5: "PLACE_BRANCHED",
+	}
+	Place_value = map[string]int32{
+		"PLACE_UNSPECIFIED": 0,
+		"PLACE_SLOT":        1,
+		"PLACE_DISK":        2,
+		"PLACE_BUSY":        3,
+		"PLACE_GONE":        4,
+		"PLACE_BRANCHED":    5,
+	}
+)
+
+func (x Place) Enum() *Place {
+	p := new(Place)
+	*p = x
+	return p
+}
+
+func (x Place) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Place) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1_tessera_proto_enumTypes[2].Descriptor()
+}
+
+func (Place) Type() protoreflect.EnumType {
+	return &file_api_v1_tessera_proto_enumTypes[2]
+}
+
+func (x Place) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Place.Descriptor instead.
+func (Place) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{2}
+}
+
 type RuntimeHealth int32
 
 const (
@@ -167,11 +225,11 @@ func (x RuntimeHealth) String() string {
 }
 
 func (RuntimeHealth) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_tessera_proto_enumTypes[2].Descriptor()
+	return file_api_v1_tessera_proto_enumTypes[3].Descriptor()
 }
 
 func (RuntimeHealth) Type() protoreflect.EnumType {
-	return &file_api_v1_tessera_proto_enumTypes[2]
+	return &file_api_v1_tessera_proto_enumTypes[3]
 }
 
 func (x RuntimeHealth) Number() protoreflect.EnumNumber {
@@ -180,7 +238,7 @@ func (x RuntimeHealth) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RuntimeHealth.Descriptor instead.
 func (RuntimeHealth) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{2}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{3}
 }
 
 type SessionState int32
@@ -222,11 +280,11 @@ func (x SessionState) String() string {
 }
 
 func (SessionState) Descriptor() protoreflect.EnumDescriptor {
-	return file_api_v1_tessera_proto_enumTypes[3].Descriptor()
+	return file_api_v1_tessera_proto_enumTypes[4].Descriptor()
 }
 
 func (SessionState) Type() protoreflect.EnumType {
-	return &file_api_v1_tessera_proto_enumTypes[3]
+	return &file_api_v1_tessera_proto_enumTypes[4]
 }
 
 func (x SessionState) Number() protoreflect.EnumNumber {
@@ -235,7 +293,92 @@ func (x SessionState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SessionState.Descriptor instead.
 func (SessionState) EnumDescriptor() ([]byte, []int) {
-	return file_api_v1_tessera_proto_rawDescGZIP(), []int{3}
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{4}
+}
+
+type Cause int32
+
+const (
+	Cause_CAUSE_UNSPECIFIED Cause = 0
+	Cause_CAUSE_TOOLS       Cause = 1
+	Cause_CAUSE_SYSTEM      Cause = 2
+	Cause_CAUSE_MESSAGES    Cause = 3
+	Cause_CAUSE_SETTINGS    Cause = 4
+	Cause_CAUSE_ANSWER      Cause = 5
+	Cause_CAUSE_TEMPLATE    Cause = 6
+	Cause_CAUSE_ENGINE      Cause = 7
+	Cause_CAUSE_MOVED       Cause = 8
+	Cause_CAUSE_WORKER_LEFT Cause = 9
+	Cause_CAUSE_RESTARTED   Cause = 10
+	Cause_CAUSE_PUSHED_OUT  Cause = 11
+	Cause_CAUSE_BUSY        Cause = 12
+	Cause_CAUSE_UNKNOWN     Cause = 13
+	Cause_CAUSE_BRANCHED    Cause = 14
+)
+
+// Enum value maps for Cause.
+var (
+	Cause_name = map[int32]string{
+		0:  "CAUSE_UNSPECIFIED",
+		1:  "CAUSE_TOOLS",
+		2:  "CAUSE_SYSTEM",
+		3:  "CAUSE_MESSAGES",
+		4:  "CAUSE_SETTINGS",
+		5:  "CAUSE_ANSWER",
+		6:  "CAUSE_TEMPLATE",
+		7:  "CAUSE_ENGINE",
+		8:  "CAUSE_MOVED",
+		9:  "CAUSE_WORKER_LEFT",
+		10: "CAUSE_RESTARTED",
+		11: "CAUSE_PUSHED_OUT",
+		12: "CAUSE_BUSY",
+		13: "CAUSE_UNKNOWN",
+		14: "CAUSE_BRANCHED",
+	}
+	Cause_value = map[string]int32{
+		"CAUSE_UNSPECIFIED": 0,
+		"CAUSE_TOOLS":       1,
+		"CAUSE_SYSTEM":      2,
+		"CAUSE_MESSAGES":    3,
+		"CAUSE_SETTINGS":    4,
+		"CAUSE_ANSWER":      5,
+		"CAUSE_TEMPLATE":    6,
+		"CAUSE_ENGINE":      7,
+		"CAUSE_MOVED":       8,
+		"CAUSE_WORKER_LEFT": 9,
+		"CAUSE_RESTARTED":   10,
+		"CAUSE_PUSHED_OUT":  11,
+		"CAUSE_BUSY":        12,
+		"CAUSE_UNKNOWN":     13,
+		"CAUSE_BRANCHED":    14,
+	}
+)
+
+func (x Cause) Enum() *Cause {
+	p := new(Cause)
+	*p = x
+	return p
+}
+
+func (x Cause) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Cause) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1_tessera_proto_enumTypes[5].Descriptor()
+}
+
+func (Cause) Type() protoreflect.EnumType {
+	return &file_api_v1_tessera_proto_enumTypes[5]
+}
+
+func (x Cause) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Cause.Descriptor instead.
+func (Cause) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{5}
 }
 
 type ConnectRequest struct {
@@ -743,6 +886,7 @@ type Start struct {
 	DeadlineMs    uint64                 `protobuf:"varint,5,opt,name=deadline_ms,json=deadlineMs,proto3" json:"deadline_ms,omitempty"`
 	Api           API                    `protobuf:"varint,6,opt,name=api,proto3,enum=tessera.v1.API" json:"api,omitempty"`
 	Body          []byte                 `protobuf:"bytes,7,opt,name=body,proto3" json:"body,omitempty"`
+	EarlierTurn   []byte                 `protobuf:"bytes,8,opt,name=earlier_turn,json=earlierTurn,proto3" json:"earlier_turn,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -822,6 +966,13 @@ func (x *Start) GetApi() API {
 func (x *Start) GetBody() []byte {
 	if x != nil {
 		return x.Body
+	}
+	return nil
+}
+
+func (x *Start) GetEarlierTurn() []byte {
+	if x != nil {
+		return x.EarlierTurn
 	}
 	return nil
 }
@@ -947,17 +1098,20 @@ func (x *Output) GetVisible() bool {
 }
 
 type Finished struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	Outcome            Outcome                `protobuf:"varint,1,opt,name=outcome,proto3,enum=tessera.v1.Outcome" json:"outcome,omitempty"`
-	Detail             string                 `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
-	FinishReason       string                 `protobuf:"bytes,3,opt,name=finish_reason,json=finishReason,proto3" json:"finish_reason,omitempty"`
-	PromptTokens       uint32                 `protobuf:"varint,4,opt,name=prompt_tokens,json=promptTokens,proto3" json:"prompt_tokens,omitempty"`
-	CachedPromptTokens uint32                 `protobuf:"varint,5,opt,name=cached_prompt_tokens,json=cachedPromptTokens,proto3" json:"cached_prompt_tokens,omitempty"`
-	GeneratedTokens    uint32                 `protobuf:"varint,6,opt,name=generated_tokens,json=generatedTokens,proto3" json:"generated_tokens,omitempty"`
-	PromptMs           float64                `protobuf:"fixed64,7,opt,name=prompt_ms,json=promptMs,proto3" json:"prompt_ms,omitempty"`
-	GenerationMs       float64                `protobuf:"fixed64,8,opt,name=generation_ms,json=generationMs,proto3" json:"generation_ms,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Outcome              Outcome                `protobuf:"varint,1,opt,name=outcome,proto3,enum=tessera.v1.Outcome" json:"outcome,omitempty"`
+	Detail               string                 `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
+	FinishReason         string                 `protobuf:"bytes,3,opt,name=finish_reason,json=finishReason,proto3" json:"finish_reason,omitempty"`
+	PromptTokens         uint32                 `protobuf:"varint,4,opt,name=prompt_tokens,json=promptTokens,proto3" json:"prompt_tokens,omitempty"`
+	CachedPromptTokens   uint32                 `protobuf:"varint,5,opt,name=cached_prompt_tokens,json=cachedPromptTokens,proto3" json:"cached_prompt_tokens,omitempty"`
+	GeneratedTokens      uint32                 `protobuf:"varint,6,opt,name=generated_tokens,json=generatedTokens,proto3" json:"generated_tokens,omitempty"`
+	PromptMs             float64                `protobuf:"fixed64,7,opt,name=prompt_ms,json=promptMs,proto3" json:"prompt_ms,omitempty"`
+	GenerationMs         float64                `protobuf:"fixed64,8,opt,name=generation_ms,json=generationMs,proto3" json:"generation_ms,omitempty"`
+	EarlierTurn          Place                  `protobuf:"varint,9,opt,name=earlier_turn,json=earlierTurn,proto3,enum=tessera.v1.Place" json:"earlier_turn,omitempty"`
+	MatchingPromptTokens *uint32                `protobuf:"varint,10,opt,name=matching_prompt_tokens,json=matchingPromptTokens,proto3,oneof" json:"matching_prompt_tokens,omitempty"`
+	MemoryAgeMs          uint64                 `protobuf:"varint,11,opt,name=memory_age_ms,json=memoryAgeMs,proto3" json:"memory_age_ms,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Finished) Reset() {
@@ -1042,6 +1196,27 @@ func (x *Finished) GetPromptMs() float64 {
 func (x *Finished) GetGenerationMs() float64 {
 	if x != nil {
 		return x.GenerationMs
+	}
+	return 0
+}
+
+func (x *Finished) GetEarlierTurn() Place {
+	if x != nil {
+		return x.EarlierTurn
+	}
+	return Place_PLACE_UNSPECIFIED
+}
+
+func (x *Finished) GetMatchingPromptTokens() uint32 {
+	if x != nil && x.MatchingPromptTokens != nil {
+		return *x.MatchingPromptTokens
+	}
+	return 0
+}
+
+func (x *Finished) GetMemoryAgeMs() uint64 {
+	if x != nil {
+		return x.MemoryAgeMs
 	}
 	return 0
 }
@@ -2066,6 +2241,242 @@ func (x *Worker) GetUnapprovedModels() []string {
 	return nil
 }
 
+type ListTurnsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTurnsRequest) Reset() {
+	*x = ListTurnsRequest{}
+	mi := &file_api_v1_tessera_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTurnsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTurnsRequest) ProtoMessage() {}
+
+func (x *ListTurnsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_tessera_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTurnsRequest.ProtoReflect.Descriptor instead.
+func (*ListTurnsRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{25}
+}
+
+type ListTurnsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Enabled       bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Turns         []*Turn                `protobuf:"bytes,2,rep,name=turns,proto3" json:"turns,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTurnsResponse) Reset() {
+	*x = ListTurnsResponse{}
+	mi := &file_api_v1_tessera_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTurnsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTurnsResponse) ProtoMessage() {}
+
+func (x *ListTurnsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_tessera_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTurnsResponse.ProtoReflect.Descriptor instead.
+func (*ListTurnsResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *ListTurnsResponse) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *ListTurnsResponse) GetTurns() []*Turn {
+	if x != nil {
+		return x.Turns
+	}
+	return nil
+}
+
+type Turn struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	AgeMs              uint64                 `protobuf:"varint,1,opt,name=age_ms,json=ageMs,proto3" json:"age_ms,omitempty"`
+	Conversation       uint64                 `protobuf:"varint,2,opt,name=conversation,proto3" json:"conversation,omitempty"`
+	Number             uint32                 `protobuf:"varint,3,opt,name=number,proto3" json:"number,omitempty"`
+	WorkerId           string                 `protobuf:"bytes,4,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	ModelSha256        string                 `protobuf:"bytes,5,opt,name=model_sha256,json=modelSha256,proto3" json:"model_sha256,omitempty"`
+	PromptTokens       uint32                 `protobuf:"varint,6,opt,name=prompt_tokens,json=promptTokens,proto3" json:"prompt_tokens,omitempty"`
+	CachedPromptTokens uint32                 `protobuf:"varint,7,opt,name=cached_prompt_tokens,json=cachedPromptTokens,proto3" json:"cached_prompt_tokens,omitempty"`
+	GeneratedTokens    uint32                 `protobuf:"varint,8,opt,name=generated_tokens,json=generatedTokens,proto3" json:"generated_tokens,omitempty"`
+	PromptMs           float64                `protobuf:"fixed64,9,opt,name=prompt_ms,json=promptMs,proto3" json:"prompt_ms,omitempty"`
+	QueuedMs           uint64                 `protobuf:"varint,10,opt,name=queued_ms,json=queuedMs,proto3" json:"queued_ms,omitempty"`
+	RereadTokens       uint32                 `protobuf:"varint,11,opt,name=reread_tokens,json=rereadTokens,proto3" json:"reread_tokens,omitempty"`
+	RereadMs           float64                `protobuf:"fixed64,12,opt,name=reread_ms,json=rereadMs,proto3" json:"reread_ms,omitempty"`
+	Cause              Cause                  `protobuf:"varint,13,opt,name=cause,proto3,enum=tessera.v1.Cause" json:"cause,omitempty"`
+	ChangedFields      []string               `protobuf:"bytes,14,rep,name=changed_fields,json=changedFields,proto3" json:"changed_fields,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *Turn) Reset() {
+	*x = Turn{}
+	mi := &file_api_v1_tessera_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Turn) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Turn) ProtoMessage() {}
+
+func (x *Turn) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1_tessera_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Turn.ProtoReflect.Descriptor instead.
+func (*Turn) Descriptor() ([]byte, []int) {
+	return file_api_v1_tessera_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *Turn) GetAgeMs() uint64 {
+	if x != nil {
+		return x.AgeMs
+	}
+	return 0
+}
+
+func (x *Turn) GetConversation() uint64 {
+	if x != nil {
+		return x.Conversation
+	}
+	return 0
+}
+
+func (x *Turn) GetNumber() uint32 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *Turn) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+func (x *Turn) GetModelSha256() string {
+	if x != nil {
+		return x.ModelSha256
+	}
+	return ""
+}
+
+func (x *Turn) GetPromptTokens() uint32 {
+	if x != nil {
+		return x.PromptTokens
+	}
+	return 0
+}
+
+func (x *Turn) GetCachedPromptTokens() uint32 {
+	if x != nil {
+		return x.CachedPromptTokens
+	}
+	return 0
+}
+
+func (x *Turn) GetGeneratedTokens() uint32 {
+	if x != nil {
+		return x.GeneratedTokens
+	}
+	return 0
+}
+
+func (x *Turn) GetPromptMs() float64 {
+	if x != nil {
+		return x.PromptMs
+	}
+	return 0
+}
+
+func (x *Turn) GetQueuedMs() uint64 {
+	if x != nil {
+		return x.QueuedMs
+	}
+	return 0
+}
+
+func (x *Turn) GetRereadTokens() uint32 {
+	if x != nil {
+		return x.RereadTokens
+	}
+	return 0
+}
+
+func (x *Turn) GetRereadMs() float64 {
+	if x != nil {
+		return x.RereadMs
+	}
+	return 0
+}
+
+func (x *Turn) GetCause() Cause {
+	if x != nil {
+		return x.Cause
+	}
+	return Cause_CAUSE_UNSPECIFIED
+}
+
+func (x *Turn) GetChangedFields() []string {
+	if x != nil {
+		return x.ChangedFields
+	}
+	return nil
+}
+
 var File_api_v1_tessera_proto protoreflect.FileDescriptor
 
 const file_api_v1_tessera_proto_rawDesc = "" +
@@ -2106,7 +2517,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1d\n" +
 	"\n" +
-	"attempt_id\x18\x02 \x01(\tR\tattemptId\"\xf8\x01\n" +
+	"attempt_id\x18\x02 \x01(\tR\tattemptId\"\x9b\x02\n" +
 	"\x05Start\x12!\n" +
 	"\fmodel_sha256\x18\x01 \x01(\tR\vmodelSha256\x123\n" +
 	"\bmessages\x18\x02 \x03(\v2\x17.tessera.v1.ChatMessageR\bmessages\x12\x1d\n" +
@@ -2116,7 +2527,8 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\vdeadline_ms\x18\x05 \x01(\x04R\n" +
 	"deadlineMs\x12!\n" +
 	"\x03api\x18\x06 \x01(\x0e2\x0f.tessera.v1.APIR\x03api\x12\x12\n" +
-	"\x04body\x18\a \x01(\fR\x04body\";\n" +
+	"\x04body\x18\a \x01(\fR\x04body\x12!\n" +
+	"\fearlier_turn\x18\b \x01(\fR\vearlierTurn\";\n" +
 	"\vChatMessage\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x18\n" +
 	"\acontent\x18\x02 \x01(\tR\acontent\"j\n" +
@@ -2124,7 +2536,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x1c\n" +
 	"\treasoning\x18\x02 \x01(\tR\treasoning\x12\x14\n" +
 	"\x05event\x18\x03 \x01(\fR\x05event\x12\x18\n" +
-	"\avisible\x18\x04 \x01(\bR\avisible\"\xba\x02\n" +
+	"\avisible\x18\x04 \x01(\bR\avisible\"\xea\x03\n" +
 	"\bFinished\x12-\n" +
 	"\aoutcome\x18\x01 \x01(\x0e2\x13.tessera.v1.OutcomeR\aoutcome\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\x12#\n" +
@@ -2133,7 +2545,12 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x14cached_prompt_tokens\x18\x05 \x01(\rR\x12cachedPromptTokens\x12)\n" +
 	"\x10generated_tokens\x18\x06 \x01(\rR\x0fgeneratedTokens\x12\x1b\n" +
 	"\tprompt_ms\x18\a \x01(\x01R\bpromptMs\x12#\n" +
-	"\rgeneration_ms\x18\b \x01(\x01R\fgenerationMs\"\xd3\x02\n" +
+	"\rgeneration_ms\x18\b \x01(\x01R\fgenerationMs\x124\n" +
+	"\fearlier_turn\x18\t \x01(\x0e2\x11.tessera.v1.PlaceR\vearlierTurn\x129\n" +
+	"\x16matching_prompt_tokens\x18\n" +
+	" \x01(\rH\x00R\x14matchingPromptTokens\x88\x01\x01\x12\"\n" +
+	"\rmemory_age_ms\x18\v \x01(\x04R\vmemoryAgeMsB\x19\n" +
+	"\x17_matching_prompt_tokens\"\xd3\x02\n" +
 	"\bRegister\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12\x1b\n" +
 	"\tworker_id\x18\x02 \x01(\tR\bworkerId\x12\x1f\n" +
@@ -2222,7 +2639,27 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x0esession_age_ms\x18\n" +
 	" \x01(\x04R\fsessionAgeMs\x12%\n" +
 	"\x0ereserved_slots\x18\v \x01(\rR\rreservedSlots\x12+\n" +
-	"\x11unapproved_models\x18\f \x03(\tR\x10unapprovedModels*P\n" +
+	"\x11unapproved_models\x18\f \x03(\tR\x10unapprovedModels\"\x12\n" +
+	"\x10ListTurnsRequest\"U\n" +
+	"\x11ListTurnsResponse\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12&\n" +
+	"\x05turns\x18\x02 \x03(\v2\x10.tessera.v1.TurnR\x05turns\"\xe7\x03\n" +
+	"\x04Turn\x12\x15\n" +
+	"\x06age_ms\x18\x01 \x01(\x04R\x05ageMs\x12\"\n" +
+	"\fconversation\x18\x02 \x01(\x04R\fconversation\x12\x16\n" +
+	"\x06number\x18\x03 \x01(\rR\x06number\x12\x1b\n" +
+	"\tworker_id\x18\x04 \x01(\tR\bworkerId\x12!\n" +
+	"\fmodel_sha256\x18\x05 \x01(\tR\vmodelSha256\x12#\n" +
+	"\rprompt_tokens\x18\x06 \x01(\rR\fpromptTokens\x120\n" +
+	"\x14cached_prompt_tokens\x18\a \x01(\rR\x12cachedPromptTokens\x12)\n" +
+	"\x10generated_tokens\x18\b \x01(\rR\x0fgeneratedTokens\x12\x1b\n" +
+	"\tprompt_ms\x18\t \x01(\x01R\bpromptMs\x12\x1b\n" +
+	"\tqueued_ms\x18\n" +
+	" \x01(\x04R\bqueuedMs\x12#\n" +
+	"\rreread_tokens\x18\v \x01(\rR\frereadTokens\x12\x1b\n" +
+	"\treread_ms\x18\f \x01(\x01R\brereadMs\x12'\n" +
+	"\x05cause\x18\r \x01(\x0e2\x11.tessera.v1.CauseR\x05cause\x12%\n" +
+	"\x0echanged_fields\x18\x0e \x03(\tR\rchangedFields*P\n" +
 	"\x03API\x12\x13\n" +
 	"\x0fAPI_UNSPECIFIED\x10\x00\x12\f\n" +
 	"\bAPI_CHAT\x10\x01\x12\x10\n" +
@@ -2234,7 +2671,18 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x10OUTCOME_REJECTED\x10\x02\x12\x13\n" +
 	"\x0fOUTCOME_INVALID\x10\x03\x12\x12\n" +
 	"\x0eOUTCOME_FAILED\x10\x04\x12\x1d\n" +
-	"\x19OUTCOME_DEADLINE_EXCEEDED\x10\x05*\x81\x01\n" +
+	"\x19OUTCOME_DEADLINE_EXCEEDED\x10\x05*r\n" +
+	"\x05Place\x12\x15\n" +
+	"\x11PLACE_UNSPECIFIED\x10\x00\x12\x0e\n" +
+	"\n" +
+	"PLACE_SLOT\x10\x01\x12\x0e\n" +
+	"\n" +
+	"PLACE_DISK\x10\x02\x12\x0e\n" +
+	"\n" +
+	"PLACE_BUSY\x10\x03\x12\x0e\n" +
+	"\n" +
+	"PLACE_GONE\x10\x04\x12\x12\n" +
+	"\x0ePLACE_BRANCHED\x10\x05*\x81\x01\n" +
 	"\rRuntimeHealth\x12\x1e\n" +
 	"\x1aRUNTIME_HEALTH_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17RUNTIME_HEALTH_STARTING\x10\x01\x12\x18\n" +
@@ -2245,12 +2693,31 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x17SESSION_STATE_CONNECTED\x10\x01\x12\x1a\n" +
 	"\x16SESSION_STATE_DRAINING\x10\x02\x12\x1e\n" +
 	"\x1aSESSION_STATE_DISCONNECTED\x10\x03\x12\x19\n" +
-	"\x15SESSION_STATE_EXPIRED\x10\x042\x93\x01\n" +
+	"\x15SESSION_STATE_EXPIRED\x10\x04*\xab\x02\n" +
+	"\x05Cause\x12\x15\n" +
+	"\x11CAUSE_UNSPECIFIED\x10\x00\x12\x0f\n" +
+	"\vCAUSE_TOOLS\x10\x01\x12\x10\n" +
+	"\fCAUSE_SYSTEM\x10\x02\x12\x12\n" +
+	"\x0eCAUSE_MESSAGES\x10\x03\x12\x12\n" +
+	"\x0eCAUSE_SETTINGS\x10\x04\x12\x10\n" +
+	"\fCAUSE_ANSWER\x10\x05\x12\x12\n" +
+	"\x0eCAUSE_TEMPLATE\x10\x06\x12\x10\n" +
+	"\fCAUSE_ENGINE\x10\a\x12\x0f\n" +
+	"\vCAUSE_MOVED\x10\b\x12\x15\n" +
+	"\x11CAUSE_WORKER_LEFT\x10\t\x12\x13\n" +
+	"\x0fCAUSE_RESTARTED\x10\n" +
+	"\x12\x14\n" +
+	"\x10CAUSE_PUSHED_OUT\x10\v\x12\x0e\n" +
+	"\n" +
+	"CAUSE_BUSY\x10\f\x12\x11\n" +
+	"\rCAUSE_UNKNOWN\x10\r\x12\x12\n" +
+	"\x0eCAUSE_BRANCHED\x10\x0e2\x93\x01\n" +
 	"\rWorkerService\x12F\n" +
 	"\aConnect\x12\x1a.tessera.v1.ConnectRequest\x1a\x1b.tessera.v1.ConnectResponse(\x010\x01\x12:\n" +
-	"\x03Run\x12\x16.tessera.v1.RunRequest\x1a\x17.tessera.v1.RunResponse(\x010\x012`\n" +
+	"\x03Run\x12\x16.tessera.v1.RunRequest\x1a\x17.tessera.v1.RunResponse(\x010\x012\xaa\x01\n" +
 	"\x0eClusterService\x12N\n" +
-	"\vListWorkers\x12\x1e.tessera.v1.ListWorkersRequest\x1a\x1f.tessera.v1.ListWorkersResponseB0Z.github.com/darved2305/Tessera/api/v1;tesserav1b\x06proto3"
+	"\vListWorkers\x12\x1e.tessera.v1.ListWorkersRequest\x1a\x1f.tessera.v1.ListWorkersResponse\x12H\n" +
+	"\tListTurns\x12\x1c.tessera.v1.ListTurnsRequest\x1a\x1d.tessera.v1.ListTurnsResponseB0Z.github.com/darved2305/Tessera/api/v1;tesserav1b\x06proto3"
 
 var (
 	file_api_v1_tessera_proto_rawDescOnce sync.Once
@@ -2264,78 +2731,88 @@ func file_api_v1_tessera_proto_rawDescGZIP() []byte {
 	return file_api_v1_tessera_proto_rawDescData
 }
 
-var file_api_v1_tessera_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_api_v1_tessera_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_api_v1_tessera_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_api_v1_tessera_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_api_v1_tessera_proto_goTypes = []any{
 	(API)(0),                    // 0: tessera.v1.API
 	(Outcome)(0),                // 1: tessera.v1.Outcome
-	(RuntimeHealth)(0),          // 2: tessera.v1.RuntimeHealth
-	(SessionState)(0),           // 3: tessera.v1.SessionState
-	(*ConnectRequest)(nil),      // 4: tessera.v1.ConnectRequest
-	(*ConnectResponse)(nil),     // 5: tessera.v1.ConnectResponse
-	(*Offer)(nil),               // 6: tessera.v1.Offer
-	(*RunRequest)(nil),          // 7: tessera.v1.RunRequest
-	(*RunResponse)(nil),         // 8: tessera.v1.RunResponse
-	(*Claim)(nil),               // 9: tessera.v1.Claim
-	(*Start)(nil),               // 10: tessera.v1.Start
-	(*ChatMessage)(nil),         // 11: tessera.v1.ChatMessage
-	(*Output)(nil),              // 12: tessera.v1.Output
-	(*Finished)(nil),            // 13: tessera.v1.Finished
-	(*Register)(nil),            // 14: tessera.v1.Register
-	(*Heartbeat)(nil),           // 15: tessera.v1.Heartbeat
-	(*Drain)(nil),               // 16: tessera.v1.Drain
-	(*Leave)(nil),               // 17: tessera.v1.Leave
-	(*Registered)(nil),          // 18: tessera.v1.Registered
-	(*Acknowledged)(nil),        // 19: tessera.v1.Acknowledged
-	(*Hardware)(nil),            // 20: tessera.v1.Hardware
-	(*Gpu)(nil),                 // 21: tessera.v1.Gpu
-	(*Runtime)(nil),             // 22: tessera.v1.Runtime
-	(*WorkerStatus)(nil),        // 23: tessera.v1.WorkerStatus
-	(*Speed)(nil),               // 24: tessera.v1.Speed
-	(*Model)(nil),               // 25: tessera.v1.Model
-	(*ListWorkersRequest)(nil),  // 26: tessera.v1.ListWorkersRequest
-	(*ListWorkersResponse)(nil), // 27: tessera.v1.ListWorkersResponse
-	(*Worker)(nil),              // 28: tessera.v1.Worker
+	(Place)(0),                  // 2: tessera.v1.Place
+	(RuntimeHealth)(0),          // 3: tessera.v1.RuntimeHealth
+	(SessionState)(0),           // 4: tessera.v1.SessionState
+	(Cause)(0),                  // 5: tessera.v1.Cause
+	(*ConnectRequest)(nil),      // 6: tessera.v1.ConnectRequest
+	(*ConnectResponse)(nil),     // 7: tessera.v1.ConnectResponse
+	(*Offer)(nil),               // 8: tessera.v1.Offer
+	(*RunRequest)(nil),          // 9: tessera.v1.RunRequest
+	(*RunResponse)(nil),         // 10: tessera.v1.RunResponse
+	(*Claim)(nil),               // 11: tessera.v1.Claim
+	(*Start)(nil),               // 12: tessera.v1.Start
+	(*ChatMessage)(nil),         // 13: tessera.v1.ChatMessage
+	(*Output)(nil),              // 14: tessera.v1.Output
+	(*Finished)(nil),            // 15: tessera.v1.Finished
+	(*Register)(nil),            // 16: tessera.v1.Register
+	(*Heartbeat)(nil),           // 17: tessera.v1.Heartbeat
+	(*Drain)(nil),               // 18: tessera.v1.Drain
+	(*Leave)(nil),               // 19: tessera.v1.Leave
+	(*Registered)(nil),          // 20: tessera.v1.Registered
+	(*Acknowledged)(nil),        // 21: tessera.v1.Acknowledged
+	(*Hardware)(nil),            // 22: tessera.v1.Hardware
+	(*Gpu)(nil),                 // 23: tessera.v1.Gpu
+	(*Runtime)(nil),             // 24: tessera.v1.Runtime
+	(*WorkerStatus)(nil),        // 25: tessera.v1.WorkerStatus
+	(*Speed)(nil),               // 26: tessera.v1.Speed
+	(*Model)(nil),               // 27: tessera.v1.Model
+	(*ListWorkersRequest)(nil),  // 28: tessera.v1.ListWorkersRequest
+	(*ListWorkersResponse)(nil), // 29: tessera.v1.ListWorkersResponse
+	(*Worker)(nil),              // 30: tessera.v1.Worker
+	(*ListTurnsRequest)(nil),    // 31: tessera.v1.ListTurnsRequest
+	(*ListTurnsResponse)(nil),   // 32: tessera.v1.ListTurnsResponse
+	(*Turn)(nil),                // 33: tessera.v1.Turn
 }
 var file_api_v1_tessera_proto_depIdxs = []int32{
-	14, // 0: tessera.v1.ConnectRequest.register:type_name -> tessera.v1.Register
-	15, // 1: tessera.v1.ConnectRequest.heartbeat:type_name -> tessera.v1.Heartbeat
-	16, // 2: tessera.v1.ConnectRequest.drain:type_name -> tessera.v1.Drain
-	17, // 3: tessera.v1.ConnectRequest.leave:type_name -> tessera.v1.Leave
-	18, // 4: tessera.v1.ConnectResponse.registered:type_name -> tessera.v1.Registered
-	19, // 5: tessera.v1.ConnectResponse.acknowledged:type_name -> tessera.v1.Acknowledged
-	6,  // 6: tessera.v1.ConnectResponse.offer:type_name -> tessera.v1.Offer
-	9,  // 7: tessera.v1.RunRequest.claim:type_name -> tessera.v1.Claim
-	12, // 8: tessera.v1.RunRequest.output:type_name -> tessera.v1.Output
-	13, // 9: tessera.v1.RunRequest.finished:type_name -> tessera.v1.Finished
-	10, // 10: tessera.v1.RunResponse.start:type_name -> tessera.v1.Start
-	11, // 11: tessera.v1.Start.messages:type_name -> tessera.v1.ChatMessage
+	16, // 0: tessera.v1.ConnectRequest.register:type_name -> tessera.v1.Register
+	17, // 1: tessera.v1.ConnectRequest.heartbeat:type_name -> tessera.v1.Heartbeat
+	18, // 2: tessera.v1.ConnectRequest.drain:type_name -> tessera.v1.Drain
+	19, // 3: tessera.v1.ConnectRequest.leave:type_name -> tessera.v1.Leave
+	20, // 4: tessera.v1.ConnectResponse.registered:type_name -> tessera.v1.Registered
+	21, // 5: tessera.v1.ConnectResponse.acknowledged:type_name -> tessera.v1.Acknowledged
+	8,  // 6: tessera.v1.ConnectResponse.offer:type_name -> tessera.v1.Offer
+	11, // 7: tessera.v1.RunRequest.claim:type_name -> tessera.v1.Claim
+	14, // 8: tessera.v1.RunRequest.output:type_name -> tessera.v1.Output
+	15, // 9: tessera.v1.RunRequest.finished:type_name -> tessera.v1.Finished
+	12, // 10: tessera.v1.RunResponse.start:type_name -> tessera.v1.Start
+	13, // 11: tessera.v1.Start.messages:type_name -> tessera.v1.ChatMessage
 	0,  // 12: tessera.v1.Start.api:type_name -> tessera.v1.API
 	1,  // 13: tessera.v1.Finished.outcome:type_name -> tessera.v1.Outcome
-	20, // 14: tessera.v1.Register.hardware:type_name -> tessera.v1.Hardware
-	22, // 15: tessera.v1.Register.runtime:type_name -> tessera.v1.Runtime
-	23, // 16: tessera.v1.Register.status:type_name -> tessera.v1.WorkerStatus
-	23, // 17: tessera.v1.Heartbeat.status:type_name -> tessera.v1.WorkerStatus
-	21, // 18: tessera.v1.Hardware.gpus:type_name -> tessera.v1.Gpu
-	2,  // 19: tessera.v1.WorkerStatus.health:type_name -> tessera.v1.RuntimeHealth
-	25, // 20: tessera.v1.WorkerStatus.models:type_name -> tessera.v1.Model
-	24, // 21: tessera.v1.WorkerStatus.speeds:type_name -> tessera.v1.Speed
-	28, // 22: tessera.v1.ListWorkersResponse.workers:type_name -> tessera.v1.Worker
-	3,  // 23: tessera.v1.Worker.state:type_name -> tessera.v1.SessionState
-	20, // 24: tessera.v1.Worker.hardware:type_name -> tessera.v1.Hardware
-	22, // 25: tessera.v1.Worker.runtime:type_name -> tessera.v1.Runtime
-	23, // 26: tessera.v1.Worker.status:type_name -> tessera.v1.WorkerStatus
-	4,  // 27: tessera.v1.WorkerService.Connect:input_type -> tessera.v1.ConnectRequest
-	7,  // 28: tessera.v1.WorkerService.Run:input_type -> tessera.v1.RunRequest
-	26, // 29: tessera.v1.ClusterService.ListWorkers:input_type -> tessera.v1.ListWorkersRequest
-	5,  // 30: tessera.v1.WorkerService.Connect:output_type -> tessera.v1.ConnectResponse
-	8,  // 31: tessera.v1.WorkerService.Run:output_type -> tessera.v1.RunResponse
-	27, // 32: tessera.v1.ClusterService.ListWorkers:output_type -> tessera.v1.ListWorkersResponse
-	30, // [30:33] is the sub-list for method output_type
-	27, // [27:30] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	2,  // 14: tessera.v1.Finished.earlier_turn:type_name -> tessera.v1.Place
+	22, // 15: tessera.v1.Register.hardware:type_name -> tessera.v1.Hardware
+	24, // 16: tessera.v1.Register.runtime:type_name -> tessera.v1.Runtime
+	25, // 17: tessera.v1.Register.status:type_name -> tessera.v1.WorkerStatus
+	25, // 18: tessera.v1.Heartbeat.status:type_name -> tessera.v1.WorkerStatus
+	23, // 19: tessera.v1.Hardware.gpus:type_name -> tessera.v1.Gpu
+	3,  // 20: tessera.v1.WorkerStatus.health:type_name -> tessera.v1.RuntimeHealth
+	27, // 21: tessera.v1.WorkerStatus.models:type_name -> tessera.v1.Model
+	26, // 22: tessera.v1.WorkerStatus.speeds:type_name -> tessera.v1.Speed
+	30, // 23: tessera.v1.ListWorkersResponse.workers:type_name -> tessera.v1.Worker
+	4,  // 24: tessera.v1.Worker.state:type_name -> tessera.v1.SessionState
+	22, // 25: tessera.v1.Worker.hardware:type_name -> tessera.v1.Hardware
+	24, // 26: tessera.v1.Worker.runtime:type_name -> tessera.v1.Runtime
+	25, // 27: tessera.v1.Worker.status:type_name -> tessera.v1.WorkerStatus
+	33, // 28: tessera.v1.ListTurnsResponse.turns:type_name -> tessera.v1.Turn
+	5,  // 29: tessera.v1.Turn.cause:type_name -> tessera.v1.Cause
+	6,  // 30: tessera.v1.WorkerService.Connect:input_type -> tessera.v1.ConnectRequest
+	9,  // 31: tessera.v1.WorkerService.Run:input_type -> tessera.v1.RunRequest
+	28, // 32: tessera.v1.ClusterService.ListWorkers:input_type -> tessera.v1.ListWorkersRequest
+	31, // 33: tessera.v1.ClusterService.ListTurns:input_type -> tessera.v1.ListTurnsRequest
+	7,  // 34: tessera.v1.WorkerService.Connect:output_type -> tessera.v1.ConnectResponse
+	10, // 35: tessera.v1.WorkerService.Run:output_type -> tessera.v1.RunResponse
+	29, // 36: tessera.v1.ClusterService.ListWorkers:output_type -> tessera.v1.ListWorkersResponse
+	32, // 37: tessera.v1.ClusterService.ListTurns:output_type -> tessera.v1.ListTurnsResponse
+	34, // [34:38] is the sub-list for method output_type
+	30, // [30:34] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_api_v1_tessera_proto_init() }
@@ -2362,6 +2839,7 @@ func file_api_v1_tessera_proto_init() {
 	file_api_v1_tessera_proto_msgTypes[4].OneofWrappers = []any{
 		(*RunResponse_Start)(nil),
 	}
+	file_api_v1_tessera_proto_msgTypes[9].OneofWrappers = []any{}
 	file_api_v1_tessera_proto_msgTypes[17].OneofWrappers = []any{}
 	file_api_v1_tessera_proto_msgTypes[19].OneofWrappers = []any{}
 	type x struct{}
@@ -2369,8 +2847,8 @@ func file_api_v1_tessera_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1_tessera_proto_rawDesc), len(file_api_v1_tessera_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   25,
+			NumEnums:      6,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

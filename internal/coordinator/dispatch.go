@@ -102,6 +102,7 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 	}
 	logger := c.logger.With("request", rand.Text()[:12])
 	wanted := shapeOf(digest, request)
+	wanted.earlier = c.turns.find(wanted)
 	c.mu.Lock()
 	c.members.returns.arrive(&wanted, time.Now(), c.config.MaxHeadStart, c.config.LearningWindow)
 	c.mu.Unlock()
@@ -133,7 +134,8 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 			"predicted", current.predicted.Round(time.Millisecond), "queued", started.Sub(arrived).Round(time.Millisecond)}
 		if err == nil {
 			answered = true
-			logger.Info("request completed", append(details, "prompt_tokens", answer.Finished.PromptTokens, "generated_tokens", answer.Finished.GeneratedTokens)...)
+			details = append(details, "prompt_tokens", answer.Finished.PromptTokens, "cached_tokens", answer.Finished.CachedPromptTokens, "generated_tokens", answer.Finished.GeneratedTokens)
+			logger.Info("request completed", append(details, c.explain(current, answer)...)...)
 			return answer, nil
 		}
 		logger.Warn("attempt failed", append(details, "error", err)...)
@@ -250,6 +252,9 @@ func (c *Coordinator) assign() {
 func (c *Coordinator) forward(ctx context.Context, current *attempt, request Request, emit func(*tesserav1.Output) error) (Answer, error) {
 	defer c.finishAttempt(current, errCallerDone)
 	start := &tesserav1.Start{Messages: request.Messages, MaxTokens: request.MaxTokens, Temperature: request.Temperature, Api: request.API, Body: request.EncodedBody}
+	if earlier := current.shape.earlier; earlier != nil {
+		start.EarlierTurn = earlier.key[:]
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		start.DeadlineMs = uint64(max(time.Until(deadline).Milliseconds(), 1))
 	}

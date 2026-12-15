@@ -27,6 +27,7 @@ Usage:
   tessera serve [flags]             start the coordinator
   tessera join [flags]              add this machine to a cluster
   tessera status [flags]            list the workers in a cluster
+  tessera explain [flags]           show which follow-ups were slow and why
   tessera token create --id NAME    issue a worker token, also revoke and list
   tessera model approve FILE        allow workers to serve a model file, also revoke and list
   tessera batch --input FILE        send a file of requests, each answered once, and report on all
@@ -45,6 +46,7 @@ var commands = map[string]command{
 	"serve":    serveCluster,
 	"join":     joinCluster,
 	"status":   showStatus,
+	"explain":  explainTurns,
 	"version":  showVersion,
 	"token":    manageTokens,
 	"model":    manageModels,

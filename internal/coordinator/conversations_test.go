@@ -237,15 +237,15 @@ func TestPushedOutConversationIsTheOldestIdleOne(t *testing.T) {
 	m := fleet(t, 2, "a")
 	owner := m.members["a"]
 	owner.held = []heldConversation{{prefixes: talk("busy").prefixes, attempt: "running"}, {prefixes: talk("idle").prefixes, usedAt: start}}
-	if taken, forgotten := owner.slotFor(talk("new")); taken != 1 || !forgotten {
-		t.Fatalf("got %d, %v", taken, forgotten)
+	if taken, forgotten := owner.slotFor(talk("new")); taken != 1 || forgotten != len("idle") {
+		t.Fatalf("got %d, %d", taken, forgotten)
 	}
-	if taken, forgotten := owner.slotFor(talk("busy", "ok", "more")); taken != 1 || !forgotten {
-		t.Fatalf("a conversation that is being answered gave up its place: %d, %v", taken, forgotten)
+	if taken, forgotten := owner.slotFor(talk("busy", "ok", "more")); taken != 1 || forgotten != len("idle") {
+		t.Fatalf("a conversation that is being answered gave up its place: %d, %d", taken, forgotten)
 	}
 	owner.status.TotalSlots = 3
-	if taken, forgotten := owner.slotFor(talk("new")); taken != -1 || forgotten {
-		t.Fatalf("a conversation was pushed out although there is room: %d, %v", taken, forgotten)
+	if taken, forgotten := owner.slotFor(talk("new")); taken != -1 || forgotten != 0 {
+		t.Fatalf("a conversation was pushed out although there is room: %d, %d", taken, forgotten)
 	}
 }
 

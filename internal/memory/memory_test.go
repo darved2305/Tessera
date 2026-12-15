@@ -30,6 +30,7 @@ type fakeEngine struct {
 	using    map[int]bool
 	saves    int
 	restores int
+	compared int
 }
 
 func (f *fakeEngine) enter(slot int) func() {
@@ -87,6 +88,13 @@ func (f *fakeEngine) Forward(ctx context.Context, request engine.ForwardRequest,
 	return f.Chat(ctx, engine.ChatRequest{Slot: request.Slot, Messages: []engine.Message{{Role: "raw", Content: strings.TrimSuffix(string(encoded), "]}")}}}, func(string) error {
 		return emit(engine.ForwardEvent{Data: []byte("{}"), Visible: true})
 	})
+}
+
+func (f *fakeEngine) MatchingTokens(_ context.Context, _, _ map[string]any) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.compared++
+	return 7, nil
 }
 
 func (f *fakeEngine) SaveSlot(ctx context.Context, slot int, file string) error {
@@ -482,5 +490,140 @@ func TestCodingToolConversationIsRecognizedWhenMarkersMove(t *testing.T) {
 	ask(message("first", false), map[string]any{"role": "assistant", "content": "done"}, message("second", false), map[string]any{"role": "assistant", "content": "ok"}, message("third", true))
 	if fake.restores != 1 || fake.saves > 2 {
 		t.Fatalf("a session that kept its slot caused %d restores and %d saves", fake.restores, fake.saves)
+	}
+}
+
+func talking(messages ...string) engine.ChatRequest {
+	request := engine.ChatRequest{Messages: []engine.Message{{Role: "system", Content: strings.Repeat("rules ", 100)}}}
+	for i, text := range messages {
+		request.Messages = append(request.Messages, engine.Message{Role: []string{"user", "assistant"}[i%2], Content: text})
+	}
+	return request
+}
+
+func reusedBy(t *testing.T, m *Memory, messages ...string) int {
+	t.Helper()
+	result, err := m.Chat(t.Context(), talking(messages...), func(string) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result.Timings.CachedPromptTokens
+}
+
+func TestSharedStartIsReusedWithoutPushingSessionsBackAndForth(t *testing.T) {
+	m, _ := open(t, 3, Config{})
+	reusedBy(t, m, "first")
+	if reused := reusedBy(t, m, "second"); reused < 600 {
+		t.Errorf("a new session with the same rules reused %d characters", reused)
+	}
+	if reused := reusedBy(t, m, "second", "reply", "one"); reused < 600 {
+		t.Errorf("a follow-up reused %d characters", reused)
+	}
+	if reused := reusedBy(t, m, "second", "reply", "two"); reused < 620 {
+		t.Errorf("a rewritten message reused %d characters", reused)
+	}
+	reusedBy(t, m, "first", "reply", "back")
+	sessions := [][]string{{"first", "reply", "back"}, {"second", "reply", "two"}}
+	for turn := range 3 {
+		for i := range sessions {
+			sessions[i] = append(sessions[i], "reply", strings.Repeat("more ", 10))
+			known := len(transcript(talking(sessions[i][:len(sessions[i])-1]...).Messages))
+			if reused := reusedBy(t, m, sessions[i]...); reused < known {
+				t.Errorf("session %d reused %d of %d known characters in turn %d", i, reused, known, turn)
+			}
+		}
+	}
+}
+
+func TestStoppedAnswerKeepsTheConversation(t *testing.T) {
+	m, fake := open(t, 2, Config{})
+	stopped := errors.New("client left")
+	long := strings.Repeat("question ", 50)
+	m.engine = stoppingEngine{fake}
+	if _, err := m.Chat(t.Context(), talking(long), func(string) error { return stopped }); !errors.Is(err, stopped) {
+		t.Fatal(err)
+	}
+	if reused := reusedBy(t, m, long, "rep", "shorter"); reused < 1000 {
+		t.Fatalf("a follow-up to a stopped answer reused %d characters", reused)
+	}
+	m.engine = refusingEngine{fake}
+	if _, err := m.Chat(t.Context(), talking(long, "rep", "shorter", "reply", "more"), nil); err == nil {
+		t.Fatal("the engine did not refuse")
+	}
+	m.engine = fake
+	if place := m.Find(lastOf(talking(long, "rep", "shorter"))); place != InSlot {
+		t.Fatalf("a refused request left the earlier turn in place %d", place)
+	}
+}
+
+type stoppingEngine struct{ *fakeEngine }
+
+func (s stoppingEngine) Chat(ctx context.Context, request engine.ChatRequest, emit func(string) error) (engine.Result, error) {
+	result, err := s.fakeEngine.Chat(ctx, request, emit)
+	first := time.Millisecond
+	result.FirstVisibleText = &first
+	return result, err
+}
+
+type refusingEngine struct{ *fakeEngine }
+
+func (refusingEngine) Chat(context.Context, engine.ChatRequest, func(string) error) (engine.Result, error) {
+	return engine.Result{}, errors.New("too long")
+}
+
+func lastOf(request engine.ChatRequest) prefix.Key {
+	boundaries := chat(request.Messages).boundaries()
+	return boundaries[len(boundaries)-1].Key
+}
+
+func TestFindSaysWhereAnEarlierTurnIs(t *testing.T) {
+	m, fake := open(t, 1, settings(t.TempDir()))
+	key := lastOf(talking("a"))
+	expect := func(want Place) {
+		t.Helper()
+		if place := m.Find(key); place != want {
+			t.Errorf("got place %d, want %d", place, want)
+		}
+	}
+	expect(Gone)
+	m.engine = watchingEngine{fake, func() { expect(InUse) }}
+	reusedBy(t, m, "a")
+	m.engine = fake
+	expect(InSlot)
+	reusedBy(t, m, "a", "reply", "more")
+	expect(Branched)
+	other := begin("another")
+	other.ask(t, m)
+	expect(OnDisk)
+	if m.Age() <= 0 {
+		t.Error("the memory has no age")
+	}
+}
+
+type watchingEngine struct {
+	*fakeEngine
+	during func()
+}
+
+func (w watchingEngine) Chat(ctx context.Context, request engine.ChatRequest, emit func(string) error) (engine.Result, error) {
+	w.during()
+	return w.fakeEngine.Chat(ctx, request, emit)
+}
+
+func TestPromptsAreComparedOnlyWhenReuseFellShort(t *testing.T) {
+	m, fake := open(t, 1, Config{})
+	reusedBy(t, m, "a")
+	reusedBy(t, m, "a", "reply", "b")
+	if fake.compared != 0 {
+		t.Fatal("prompts were compared although everything was reused")
+	}
+	fake.slots[0] = "lost"
+	result, err := m.Chat(t.Context(), talking("a", "reply", "b", "reply", "c"), func(string) error { return nil })
+	if err != nil || fake.compared != 1 || result.MatchingTokens == nil || *result.MatchingTokens != 7 {
+		t.Fatalf("got %v after %d comparisons, %v", result.MatchingTokens, fake.compared, err)
+	}
+	fake.slots[0] = "lost"
+	if reusedBy(t, m, "new"); fake.compared != 1 {
+		t.Fatal("two different conversations were compared")
 	}
 }

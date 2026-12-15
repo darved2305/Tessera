@@ -194,8 +194,10 @@ func TestWorkerTokensAreBoundAndRevocable(t *testing.T) {
 	if worker, bound := WorkerID(ctx); err != nil || !bound || worker != "mac" || !StillValid(ctx) {
 		t.Fatalf("got %q, %v, %v", worker, bound, err)
 	}
-	if _, err := authorizeWith(c, tesserav1.ClusterService_ListWorkers_FullMethodName, mac.secret); status.Code(err) != codes.Unauthenticated {
-		t.Fatalf("a worker token read the cluster: %v", err)
+	for _, method := range []string{tesserav1.ClusterService_ListWorkers_FullMethodName, tesserav1.ClusterService_ListTurns_FullMethodName} {
+		if _, err := authorizeWith(c, method, mac.secret); status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("a worker token read the cluster: %v", err)
+		}
 	}
 	if err := RevokeWorkerToken(directory, "mac"); err != nil {
 		t.Fatal(err)

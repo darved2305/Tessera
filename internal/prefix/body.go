@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 )
 
 const (
-	cacheMarker = "cache_control"
-	maxNesting  = 100
+	cacheMarker  = "cache_control"
+	contentField = "content"
+	maxNesting   = 100
 )
 
 func DecodeBody(encoded []byte) (map[string]any, error) {
@@ -54,45 +56,97 @@ func shallow(value any, levels int) bool {
 }
 
 func OfBody(body map[string]any) []Boundary {
-	var chain Chain
-	var boundaries []Boundary
-	for _, part := range []string{"tools", "system"} {
-		if value := body[part]; value != nil {
-			boundaries = append(boundaries, chain.Add(part, encode(value)))
-		}
-	}
-	messages, _ := body["messages"].([]any)
-	for _, message := range messages {
-		boundaries = append(boundaries, chain.Add("message", encode(message)))
-	}
+	boundaries, _ := Outline(body)
 	return boundaries
 }
 
+func Outline(body map[string]any) ([]Boundary, []Part) {
+	var chain Chain
+	var boundaries []Boundary
+	var parts []Part
+	for _, section := range []struct {
+		name  string
+		group Group
+	}{{"tools", Tools}, {"system", System}} {
+		value := simplified(body[section.name])
+		if value == nil {
+			continue
+		}
+		items, isList := value.([]any)
+		if !isList {
+			encoded := encode(value)
+			boundaries = append(boundaries, chain.Add(section.name, encoded))
+			parts = append(parts, NewPart(section.group, 0, "", encoded))
+			continue
+		}
+		encoded := make([]string, len(items))
+		for i, item := range items {
+			encoded[i] = encode(item)
+			content := encoded[i]
+			if text, isText := simplified([]any{item}).(string); isText {
+				content = encode(text)
+			}
+			parts = append(parts, NewPart(section.group, i, "", content))
+		}
+		boundaries = append(boundaries, chain.Add(section.name, "["+strings.Join(encoded, ",")+"]"))
+	}
+	messages, _ := body["messages"].([]any)
+	for i, message := range messages {
+		encoded := encode(message)
+		fields, _ := message.(map[string]any)
+		role, _ := fields["role"].(string)
+		boundaries = append(boundaries, chain.Add("message", encoded))
+		parts = append(parts, NewPart(Messages, i, role, encoded))
+	}
+	return boundaries, append(parts, settingParts(body)...)
+}
+
 func encode(value any) string {
-	encoded, err := json.Marshal(withoutMarkers(value))
+	encoded, err := json.Marshal(cleaned(value))
 	if err != nil {
 		return fmt.Sprint(value)
 	}
 	return string(encoded)
 }
 
-func withoutMarkers(value any) any {
+func cleaned(value any) any {
 	switch value := value.(type) {
 	case map[string]any:
-		cleaned := make(map[string]any, len(value))
+		kept := make(map[string]any, len(value))
 		for key, item := range value {
+			if key == contentField {
+				item = simplified(item)
+			}
 			if key != cacheMarker {
-				cleaned[key] = withoutMarkers(item)
+				kept[key] = cleaned(item)
 			}
 		}
-		return cleaned
+		return kept
 	case []any:
-		cleaned := make([]any, len(value))
+		kept := make([]any, len(value))
 		for i, item := range value {
-			cleaned[i] = withoutMarkers(item)
+			kept[i] = cleaned(item)
 		}
-		return cleaned
+		return kept
 	default:
 		return value
 	}
+}
+
+func simplified(value any) any {
+	blocks, _ := value.([]any)
+	if len(blocks) != 1 {
+		return value
+	}
+	block, _ := blocks[0].(map[string]any)
+	text, isText := block["text"].(string)
+	if !isText || block["type"] != "text" {
+		return value
+	}
+	for field := range block {
+		if field != "type" && field != "text" && field != cacheMarker {
+			return value
+		}
+	}
+	return text
 }

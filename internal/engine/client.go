@@ -77,6 +77,7 @@ type Result struct {
 	FinishReason     string
 	Timings          Timings
 	TextChunks       int
+	MatchingTokens   *int
 	FirstVisibleText *time.Duration
 	Elapsed          time.Duration
 }
@@ -162,6 +163,28 @@ func (c *Client) Tokenize(ctx context.Context, text string) ([]int, error) {
 		return nil, fmt.Errorf("tokenize text: %w", err)
 	}
 	return body.Tokens, nil
+}
+
+func (c *Client) MatchingTokens(ctx context.Context, earlier, current map[string]any) (int, error) {
+	var prompts [2][]int
+	for i, body := range []map[string]any{earlier, current} {
+		var rendered struct {
+			Prompt string `json:"prompt"`
+		}
+		if err := c.call(ctx, http.MethodPost, "/apply-template", body, &rendered); err != nil {
+			return 0, fmt.Errorf("render prompt: %w", err)
+		}
+		tokens, err := c.Tokenize(ctx, rendered.Prompt)
+		if err != nil {
+			return 0, err
+		}
+		prompts[i] = tokens
+	}
+	matching := 0
+	for matching < min(len(prompts[0]), len(prompts[1])) && prompts[0][matching] == prompts[1][matching] {
+		matching++
+	}
+	return matching, nil
 }
 
 func (c *Client) Chat(ctx context.Context, request ChatRequest, emit func(string) error) (Result, error) {

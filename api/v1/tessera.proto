@@ -11,6 +11,7 @@ service WorkerService {
 
 service ClusterService {
   rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
+  rpc ListTurns(ListTurnsRequest) returns (ListTurnsResponse);
 }
 
 message ConnectRequest {
@@ -64,6 +65,7 @@ message Start {
   uint64 deadline_ms = 5;
   API api = 6;
   bytes body = 7;
+  bytes earlier_turn = 8;
 }
 
 enum API {
@@ -103,6 +105,18 @@ message Finished {
   uint32 generated_tokens = 6;
   double prompt_ms = 7;
   double generation_ms = 8;
+  Place earlier_turn = 9;
+  optional uint32 matching_prompt_tokens = 10;
+  uint64 memory_age_ms = 11;
+}
+
+enum Place {
+  PLACE_UNSPECIFIED = 0;
+  PLACE_SLOT = 1;
+  PLACE_DISK = 2;
+  PLACE_BUSY = 3;
+  PLACE_GONE = 4;
+  PLACE_BRANCHED = 5;
 }
 
 message Register {
@@ -220,4 +234,46 @@ message Worker {
   uint64 session_age_ms = 10;
   uint32 reserved_slots = 11;
   repeated string unapproved_models = 12;
+}
+
+message ListTurnsRequest {}
+
+message ListTurnsResponse {
+  bool enabled = 1;
+  repeated Turn turns = 2;
+}
+
+enum Cause {
+  CAUSE_UNSPECIFIED = 0;
+  CAUSE_TOOLS = 1;
+  CAUSE_SYSTEM = 2;
+  CAUSE_MESSAGES = 3;
+  CAUSE_SETTINGS = 4;
+  CAUSE_ANSWER = 5;
+  CAUSE_TEMPLATE = 6;
+  CAUSE_ENGINE = 7;
+  CAUSE_MOVED = 8;
+  CAUSE_WORKER_LEFT = 9;
+  CAUSE_RESTARTED = 10;
+  CAUSE_PUSHED_OUT = 11;
+  CAUSE_BUSY = 12;
+  CAUSE_UNKNOWN = 13;
+  CAUSE_BRANCHED = 14;
+}
+
+message Turn {
+  uint64 age_ms = 1;
+  uint64 conversation = 2;
+  uint32 number = 3;
+  string worker_id = 4;
+  string model_sha256 = 5;
+  uint32 prompt_tokens = 6;
+  uint32 cached_prompt_tokens = 7;
+  uint32 generated_tokens = 8;
+  double prompt_ms = 9;
+  uint64 queued_ms = 10;
+  uint32 reread_tokens = 11;
+  double reread_ms = 12;
+  Cause cause = 13;
+  repeated string changed_fields = 14;
 }

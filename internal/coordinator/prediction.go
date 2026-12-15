@@ -13,6 +13,9 @@ import (
 type shape struct {
 	digest    string
 	prefixes  []prefix.Boundary
+	parts     []prefix.Part
+	api       tesserav1.API
+	earlier   *turn
 	maxTokens int
 	began     time.Time
 	turn      time.Time
@@ -24,17 +27,18 @@ type modelStatistics struct {
 }
 
 func shapeOf(digest string, request Request) shape {
-	s := shape{digest: digest, maxTokens: int(request.MaxTokens)}
+	s := shape{digest: digest, maxTokens: int(request.MaxTokens), api: request.API}
 	if request.API == tesserav1.API_API_COUNT_TOKENS {
 		return s
 	}
 	if request.Body != nil {
-		s.prefixes = prefix.OfBody(request.Body)
+		s.prefixes, s.parts = prefix.Outline(request.Body)
 		return s
 	}
 	var chain prefix.Chain
-	for _, message := range request.Messages {
+	for i, message := range request.Messages {
 		s.prefixes = append(s.prefixes, chain.Add(message.Role, message.Content))
+		s.parts = append(s.parts, prefix.NewPart(prefix.Messages, i, message.Role, message.Content))
 	}
 	return s
 }
@@ -95,9 +99,9 @@ func (m *membership) estimate(now time.Time, current *member, s shape) scheduler
 		expected = min(expected, longest)
 	}
 	forgotten := 0.0
-	if victim, loses := current.slotFor(s); loses {
+	if victim, lostBytes := current.slotFor(s); lostBytes > 0 {
 		held := current.held[victim]
-		forgotten = float64(held.last().Bytes) * m.tokensPerByte(s.digest) * m.returns.chance(now.Sub(held.usedAt))
+		forgotten = float64(lostBytes) * m.tokensPerByte(s.digest) * m.returns.chance(now.Sub(held.usedAt))
 	}
 	return scheduler.Work{
 		ForgottenTokens:  forgotten,

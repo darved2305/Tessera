@@ -21,7 +21,20 @@ type Engine interface {
 	Forward(ctx context.Context, request engine.ForwardRequest, emit func(engine.ForwardEvent) error) (engine.Result, error)
 	SaveSlot(ctx context.Context, slot int, file string) error
 	RestoreSlot(ctx context.Context, slot int, file string) error
+	MatchingTokens(ctx context.Context, earlier, current map[string]any) (int, error)
 }
+
+const rereadSlack = 8
+
+type Place int
+
+const (
+	InSlot Place = iota + 1
+	OnDisk
+	InUse
+	Branched
+	Gone
+)
 
 type Config struct {
 	Directory       string
@@ -38,6 +51,7 @@ type Memory struct {
 	engine Engine
 	config Config
 	logger *slog.Logger
+	opened time.Time
 
 	mu              sync.Mutex
 	slots           []slot
@@ -48,12 +62,15 @@ type Memory struct {
 type slot struct {
 	busy       bool
 	boundaries []prefix.Boundary
+	using      []prefix.Boundary
+	body       map[string]any
+	prompt     int
 	tokens     int
 	usedAt     time.Time
 }
 
 func Open(engine Engine, slots int, promptPerSecond float64, config Config, logger *slog.Logger) (*Memory, error) {
-	m := &Memory{engine: engine, config: config, logger: logger, slots: make([]slot, slots), promptPerSecond: promptPerSecond}
+	m := &Memory{engine: engine, config: config, logger: logger, opened: time.Now(), slots: make([]slot, slots), promptPerSecond: promptPerSecond}
 	if config.Directory == "" {
 		return m, nil
 	}
@@ -81,13 +98,39 @@ func (m *Memory) Keys() []prefix.Key {
 	return slices.Compact(keys)
 }
 
+func (m *Memory) Age() time.Duration { return time.Since(m.opened) }
+
+func (m *Memory) Find(key prefix.Key) Place {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	has := func(boundaries []prefix.Boundary) bool {
+		return slices.ContainsFunc(boundaries, func(boundary prefix.Boundary) bool { return boundary.Key == key })
+	}
+	latest := func(s slot) bool { return len(s.boundaries) > 1 && s.boundaries[len(s.boundaries)-2].Key == key }
+	switch {
+	case slices.ContainsFunc(m.slots, latest):
+		return InSlot
+	case m.disk != nil && slices.Contains(m.disk.keys(), key):
+		return OnDisk
+	case slices.ContainsFunc(m.slots, func(s slot) bool { return has(s.using) }):
+		return InUse
+	case slices.ContainsFunc(m.slots, func(s slot) bool { return has(s.boundaries) }):
+		return Branched
+	default:
+		return Gone
+	}
+}
+
 func (m *Memory) Chat(ctx context.Context, request engine.ChatRequest, emit func(string) error) (engine.Result, error) {
 	var chain prefix.Chain
 	var boundaries []prefix.Boundary
-	for _, message := range request.Messages {
+	var parts []prefix.Part
+	for i, message := range request.Messages {
 		boundaries = append(boundaries, chain.Add(message.Role, message.Content))
+		parts = append(parts, prefix.NewPart(prefix.Messages, i, message.Role, message.Content))
 	}
-	return m.inSlot(ctx, boundaries, func(chosen *int) (engine.Result, prefix.Boundary, error) {
+	body := map[string]any{"messages": request.Messages}
+	return m.inSlot(ctx, prefix.NewConversation(boundaries, parts), body, func(chosen *int) (engine.Result, prefix.Boundary, error) {
 		request.Slot = chosen
 		var answer strings.Builder
 		result, err := m.engine.Chat(ctx, request, func(text string) error {
@@ -102,8 +145,12 @@ func (m *Memory) Forward(ctx context.Context, request engine.ForwardRequest, emi
 	if request.Path == engine.CountTokensPath {
 		return m.engine.Forward(ctx, request, emit)
 	}
-	boundaries := prefix.OfBody(request.Body)
-	return m.inSlot(ctx, boundaries, func(chosen *int) (engine.Result, prefix.Boundary, error) {
+	boundaries, parts := prefix.Outline(request.Body)
+	var body map[string]any
+	if request.Path == engine.ChatPath {
+		body = request.Body
+	}
+	return m.inSlot(ctx, prefix.NewConversation(boundaries, parts), body, func(chosen *int) (engine.Result, prefix.Boundary, error) {
 		request.Slot = chosen
 		result, err := m.engine.Forward(ctx, request, emit)
 		unknown := prefix.Boundary{Key: prefix.Key([]byte(rand.Text())[:prefix.KeyBytes])}
@@ -114,17 +161,30 @@ func (m *Memory) Forward(ctx context.Context, request engine.ForwardRequest, emi
 	})
 }
 
-func (m *Memory) inSlot(ctx context.Context, boundaries []prefix.Boundary, generate func(*int) (engine.Result, prefix.Boundary, error)) (engine.Result, error) {
-	chosen, err := m.acquire(ctx, boundaries)
+func (m *Memory) inSlot(ctx context.Context, wanted prefix.Conversation, body map[string]any, generate func(*int) (engine.Result, prefix.Boundary, error)) (engine.Result, error) {
+	chosen, earlier, err := m.acquire(ctx, wanted)
 	if err != nil {
 		return engine.Result{}, err
 	}
 	result, reply, err := generate(&chosen)
+	kept := slot{boundaries: append(wanted.Boundaries, reply), body: body, prompt: earlier.prompt, tokens: earlier.tokens}
 	if err != nil {
-		m.release(chosen, nil, result)
+		if result.FirstVisibleText == nil {
+			kept = earlier
+		}
+		m.release(chosen, kept)
 		return result, err
 	}
-	m.release(chosen, append(boundaries, reply), result)
+	m.measure(&kept, result.Timings)
+	m.release(chosen, kept)
+	if body != nil && earlier.body != nil && result.Timings.CachedPromptTokens+rereadSlack < earlier.prompt {
+		matching, err := m.engine.MatchingTokens(ctx, earlier.body, body)
+		if err != nil {
+			m.logger.Debug("prompts were not compared", "error", err)
+			return result, nil
+		}
+		result.MatchingTokens = &matching
+	}
 	return result, nil
 }
 
@@ -134,7 +194,7 @@ func (m *Memory) SaveAll(ctx context.Context) {
 		victim := m.slots[i]
 		m.mu.Unlock()
 		if !victim.busy {
-			m.save(ctx, i, victim)
+			m.save(ctx, i, victim, 1)
 		}
 	}
 }
@@ -147,38 +207,49 @@ func (m *Memory) Expire(now time.Time) {
 	}
 }
 
-func (m *Memory) acquire(ctx context.Context, boundaries []prefix.Boundary) (int, error) {
+func (m *Memory) acquire(ctx context.Context, wanted prefix.Conversation) (int, slot, error) {
 	m.mu.Lock()
-	chosen, matched := m.warmest(boundaries)
+	chosen, matched := m.warmest(wanted.Boundaries)
+	continued := matched > 0
+	lost := 0
+	if !continued {
+		chosen, matched, lost = m.closest(wanted)
+	}
 	var saved *entry
 	if m.disk != nil {
-		saved = m.disk.find(boundaries, matched)
+		saved = m.disk.find(wanted.Boundaries, matched)
 	}
 	if saved != nil || matched == 0 {
-		chosen = m.coldest()
+		chosen, matched, continued = m.coldest(), 0, false
 	}
 	if chosen < 0 {
 		m.mu.Unlock()
-		return 0, errors.New("every engine slot is busy")
+		return 0, slot{}, errors.New("every engine slot is busy")
 	}
 	victim := m.slots[chosen]
-	m.slots[chosen] = slot{busy: true}
+	m.slots[chosen] = slot{busy: true, using: wanted.Boundaries}
 	if saved != nil {
 		saved.users++
 	}
 	m.mu.Unlock()
 
-	if saved != nil || matched == 0 {
-		m.save(ctx, chosen, victim)
+	switch {
+	case continued:
+	case matched > 0:
+		m.save(ctx, chosen, victim, float64(lost)/float64(matched+lost))
+		victim.body = nil
+	default:
+		m.save(ctx, chosen, victim, 1)
+		victim = slot{}
 	}
 	if saved != nil {
 		m.restore(ctx, chosen, saved)
 	}
 	if err := ctx.Err(); err != nil {
-		m.release(chosen, nil, engine.Result{})
-		return 0, err
+		m.release(chosen, victim)
+		return 0, slot{}, err
 	}
-	return chosen, nil
+	return chosen, victim, nil
 }
 
 func (m *Memory) warmest(boundaries []prefix.Boundary) (int, int) {
@@ -187,11 +258,25 @@ func (m *Memory) warmest(boundaries []prefix.Boundary) (int, int) {
 		if m.slots[i].busy || !continues(m.slots[i].boundaries, boundaries) {
 			continue
 		}
-		if bytes := commonBytes(m.slots[i].boundaries, boundaries); bytes > matched {
+		if bytes, _ := prefix.Shared(m.slots[i].boundaries, boundaries); bytes > matched {
 			best, matched = i, bytes
 		}
 	}
 	return best, matched
+}
+
+func (m *Memory) closest(wanted prefix.Conversation) (int, int, int) {
+	best, matched, lost := -1, 0, 0
+	for i := range m.slots {
+		if m.slots[i].busy {
+			continue
+		}
+		shared, rest, worthwhile := wanted.CanReplace(m.slots[i].boundaries)
+		if worthwhile && (shared > matched || shared == matched && m.slots[i].usedAt.Before(m.slots[best].usedAt)) {
+			best, matched, lost = i, shared, rest
+		}
+	}
+	return best, matched, lost
 }
 
 func (m *Memory) coldest() int {
@@ -208,26 +293,29 @@ func (m *Memory) coldest() int {
 	return best
 }
 
-func (m *Memory) release(chosen int, boundaries []prefix.Boundary, result engine.Result) {
+func (m *Memory) measure(kept *slot, timings engine.Timings) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	timings := result.Timings
-	if timings.ProcessedPromptTokens > 1 && timings.PromptPerSecond > 0 && boundaries != nil {
+	if timings.ProcessedPromptTokens > 1 && timings.PromptPerSecond > 0 {
 		m.promptPerSecond = max(timings.PromptPerSecond, m.promptPerSecond)
 	}
-	m.slots[chosen] = slot{
-		boundaries: boundaries,
-		tokens:     timings.CachedPromptTokens + timings.ProcessedPromptTokens + timings.GeneratedTokens,
-		usedAt:     time.Now(),
-	}
+	kept.prompt = timings.CachedPromptTokens + timings.ProcessedPromptTokens
+	kept.tokens = kept.prompt + timings.GeneratedTokens
 }
 
-func (m *Memory) save(ctx context.Context, index int, victim slot) {
+func (m *Memory) release(chosen int, kept slot) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept.busy, kept.usedAt = false, time.Now()
+	m.slots[chosen] = kept
+}
+
+func (m *Memory) save(ctx context.Context, index int, victim slot, lostShare float64) {
 	if m.disk == nil || len(victim.boundaries) == 0 {
 		return
 	}
 	m.mu.Lock()
-	worthwhile := m.promptPerSecond > 0 && float64(victim.tokens)/m.promptPerSecond >= m.config.MinSaving.Seconds()
+	worthwhile := m.promptPerSecond > 0 && lostShare*float64(victim.tokens)/m.promptPerSecond >= m.config.MinSaving.Seconds()
 	var pending *entry
 	var err error
 	if worthwhile && !m.disk.holds(victim.boundaries) {
@@ -277,17 +365,6 @@ func (m *Memory) report(err error) {
 func continues(known, wanted []prefix.Boundary) bool {
 	prompt := max(len(known)-1, 1)
 	return len(known) > 0 && len(wanted) >= prompt && known[prompt-1].Key == wanted[prompt-1].Key
-}
-
-func commonBytes(known, wanted []prefix.Boundary) int {
-	bytes := 0
-	for i := range min(len(known), len(wanted)) {
-		if known[i].Key != wanted[i].Key {
-			break
-		}
-		bytes = known[i].Bytes
-	}
-	return bytes
 }
 
 func (c Config) Validate() error {

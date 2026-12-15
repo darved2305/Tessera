@@ -54,6 +54,19 @@ func runScriptedEngine(directory string, args []string) {
 		json.NewEncoder(w).Encode(map[string]any{"build_info": "scripted", "model_path": argument("--model"), "total_slots": slots,
 			"default_generation_settings": map[string]any{"n_ctx": scriptedContext}})
 	})
+	mux.HandleFunc("POST /apply-template", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		json.NewEncoder(w).Encode(map[string]any{"prompt": string(body)})
+	})
+	mux.HandleFunc("POST /tokenize", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Content string }
+		json.NewDecoder(r.Body).Decode(&body)
+		tokens := make([]int, 0, len(body.Content))
+		for _, letter := range []byte(body.Content) {
+			tokens = append(tokens, int(letter))
+		}
+		json.NewEncoder(w).Encode(map[string]any{"tokens": tokens})
+	})
 	mux.HandleFunc("POST /", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		content, err := os.ReadFile(filepath.Join(directory, "script.json"))

@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 	"github.com/darved2305/Tessera/internal/access"
@@ -27,33 +28,43 @@ func showStatus(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if err := parseFlags(flags, &cfg, args); err != nil {
 		return err
 	}
-	if cfg.Status.TimeoutMS <= 0 {
+	return askCluster(ctx, cfg.Status, func(ctx context.Context, cluster tesserav1.ClusterServiceClient) error {
+		listed, err := cluster.ListWorkers(ctx, &tesserav1.ListWorkersRequest{})
+		if err != nil {
+			return fmt.Errorf("list workers at %s: %w", cfg.Status.Coordinator, err)
+		}
+		if *asJSON {
+			return printJSON(stdout, listed)
+		}
+		return printWorkers(stdout, listed.Workers)
+	})
+}
+
+func askCluster(ctx context.Context, cfg config.Status, ask func(context.Context, tesserav1.ClusterServiceClient) error) error {
+	if cfg.TimeoutMS <= 0 {
 		return errors.New("status timeout_ms must be positive")
 	}
-	token, err := findToken(cfg.Status.TokenFile, access.AdminTokenFile)
+	token, err := findToken(cfg.TokenFile, access.AdminTokenFile)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, config.Milliseconds(cfg.Status.TimeoutMS))
+	ctx, cancel := context.WithTimeout(ctx, config.Milliseconds(cfg.TimeoutMS))
 	defer cancel()
-	connection, err := grpc.NewClient(cfg.Status.Coordinator, token.DialOptions()...)
+	connection, err := grpc.NewClient(cfg.Coordinator, token.DialOptions()...)
 	if err != nil {
 		return fmt.Errorf("connect to coordinator: %w", err)
 	}
 	defer connection.Close()
-	cluster, err := tesserav1.NewClusterServiceClient(connection).ListWorkers(ctx, &tesserav1.ListWorkersRequest{})
+	return ask(ctx, tesserav1.NewClusterServiceClient(connection))
+}
+
+func printJSON(w io.Writer, message proto.Message) error {
+	encoded, err := protojson.MarshalOptions{Multiline: true, EmitUnpopulated: true}.Marshal(message)
 	if err != nil {
-		return fmt.Errorf("list workers at %s: %w", cfg.Status.Coordinator, err)
+		return fmt.Errorf("encode reply: %w", err)
 	}
-	if *asJSON {
-		encoded, err := protojson.MarshalOptions{Multiline: true, EmitUnpopulated: true}.Marshal(cluster)
-		if err != nil {
-			return fmt.Errorf("encode workers: %w", err)
-		}
-		_, err = fmt.Fprintln(stdout, string(encoded))
-		return err
-	}
-	return printWorkers(stdout, cluster.Workers)
+	_, err = fmt.Fprintln(w, string(encoded))
+	return err
 }
 
 func printWorkers(w io.Writer, workers []*tesserav1.Worker) error {

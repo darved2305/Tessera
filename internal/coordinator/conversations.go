@@ -24,38 +24,48 @@ type heldConversation struct {
 
 func (h heldConversation) last() prefix.Boundary { return h.prefixes[len(h.prefixes)-1] }
 
-func (m *member) slotFor(s shape) (taken int, forgotten bool) {
-	oldest := -1
+func (m *member) slotFor(s shape) (taken int, lostBytes int) {
+	wanted := prefix.NewConversation(s.prefixes, s.parts)
+	oldest, closest, most, rest := -1, -1, 0, 0
 	for i, held := range m.held {
 		if held.attempt != "" {
 			continue
 		}
 		if continued(s.prefixes, held.last().Key) {
-			return i, false
+			return i, 0
+		}
+		shared, lost, worthwhile := wanted.CanReplace(held.prefixes)
+		if worthwhile && (shared > most || shared == most && held.usedAt.Before(m.held[closest].usedAt)) {
+			closest, most, rest = i, shared, lost
 		}
 		if oldest < 0 || held.usedAt.Before(m.held[oldest].usedAt) {
 			oldest = i
 		}
 	}
-	if len(m.held) < int(m.status.GetTotalSlots()) {
-		return -1, false
+	switch {
+	case closest >= 0:
+		return closest, rest
+	case oldest < 0 || len(m.held) < int(m.status.GetTotalSlots()):
+		return -1, 0
+	default:
+		return oldest, m.held[oldest].last().Bytes
 	}
-	return oldest, oldest >= 0
 }
 
 func (m *member) hold(current *attempt) {
 	if len(current.shape.prefixes) == 0 {
 		return
 	}
-	taken, forgotten := m.slotFor(current.shape)
+	taken, lostBytes := m.slotFor(current.shape)
+	var lost []prefix.Boundary
 	if taken >= 0 {
-		lost := m.held[taken].prefixes
+		lost = m.held[taken].prefixes
 		m.held = slices.Delete(m.held, taken, taken+1)
-		if forgotten && !m.status.GetSavesConversations() {
-			m.forgetPrefixes(lost)
-		}
 	}
 	m.held = append(m.held, heldConversation{prefixes: current.shape.prefixes, attempt: current.id})
+	if lostBytes > 0 && !m.status.GetSavesConversations() {
+		m.forgetPrefixes(lost)
+	}
 }
 
 func (m *member) forgetPrefixes(lost []prefix.Boundary) {

@@ -56,6 +56,8 @@ type Serve struct {
 	QueueTimeoutMS        int    `json:"queue_timeout_ms"`
 	MaxHeadStartMS        int    `json:"max_head_start_ms"`
 	OfferTimeoutMS        int    `json:"offer_timeout_ms"`
+	KeptTurns             int    `json:"kept_turns"`
+	RereadTokens          int    `json:"explain_reread_tokens"`
 	API                   API    `json:"api"`
 }
 
@@ -157,6 +159,8 @@ func Default() Config {
 			QueueTimeoutMS:        300_000,
 			MaxHeadStartMS:        20_000,
 			OfferTimeoutMS:        1_000,
+			KeptTurns:             256,
+			RereadTokens:          256,
 			API: API{
 				Listen:           DefaultAPIAddress,
 				RequestTimeoutMS: 300_000,

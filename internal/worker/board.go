@@ -12,6 +12,7 @@ type statusBoard struct {
 	mu      sync.Mutex
 	current *tesserav1.WorkerStatus
 	changed chan struct{}
+	paused  bool
 }
 
 func newStatusBoard(initial *tesserav1.WorkerStatus) *statusBoard {
@@ -40,5 +41,17 @@ func (b *statusBoard) notify() {
 func (b *statusBoard) snapshot() *tesserav1.WorkerStatus {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.current
+	if !b.paused {
+		return b.current
+	}
+	held := proto.CloneOf(b.current)
+	held.Paused, held.TotalSlots, held.BusySlots = true, 0, nil
+	return held
+}
+
+func (b *statusBoard) pause(paused bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.paused = paused
+	b.notify()
 }

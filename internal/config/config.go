@@ -106,6 +106,19 @@ type Join struct {
 	SimulatedPromptRate   int    `json:"simulated_prompt_tokens_per_second"`
 	SimulatedOutputRate   int    `json:"simulated_output_tokens_per_second"`
 	Until                 string `json:"until"`
+
+	Lending Lending `json:"lending"`
+}
+
+type Lending struct {
+	IdleAfterMS     int `json:"idle_after_ms"`
+	BusyCPUPercent  int `json:"busy_cpu_percent"`
+	CheckIntervalMS int `json:"check_interval_ms"`
+	InputIntervalMS int `json:"input_interval_ms"`
+	CPUWindowMS     int `json:"cpu_window_ms"`
+	FinishTimeoutMS int `json:"finish_timeout_ms"`
+	QuietTimeoutMS  int `json:"quiet_timeout_ms"`
+	PauseWaitMS     int `json:"pause_wait_ms"`
 }
 
 type Memory struct {
@@ -210,6 +223,15 @@ func Default() Config {
 			LearningWindow:        20,
 			SimulatedPromptRate:   1_000,
 			SimulatedOutputRate:   50,
+			Lending: Lending{
+				BusyCPUPercent:  25,
+				CheckIntervalMS: 100,
+				InputIntervalMS: 500,
+				CPUWindowMS:     5_000,
+				FinishTimeoutMS: 3_000,
+				QuietTimeoutMS:  250,
+				PauseWaitMS:     20_000,
+			},
 		},
 		Memory: Memory{
 			Enabled:           true,
@@ -312,7 +334,28 @@ func (j Join) Validate() error {
 	if j.RetryMaxMS < j.RetryBaseMS {
 		return errors.New("join retry_max_ms must be at least retry_base_ms")
 	}
-	return nil
+	return j.Lending.validate()
+}
+
+func (l Lending) validate() error {
+	if l.IdleAfterMS < 0 {
+		return errors.New("join lending idle_after_ms must not be negative")
+	}
+	if l.BusyCPUPercent > 100 {
+		return errors.New("join lending busy_cpu_percent must be at most 100")
+	}
+	if l.CPUWindowMS > 0 && l.CPUWindowMS < 1_000 {
+		return errors.New("join lending cpu_window_ms must be at least 1000")
+	}
+	return positive(map[string]int{
+		"join lending busy_cpu_percent":  l.BusyCPUPercent,
+		"join lending check_interval_ms": l.CheckIntervalMS,
+		"join lending input_interval_ms": l.InputIntervalMS,
+		"join lending cpu_window_ms":     l.CPUWindowMS,
+		"join lending finish_timeout_ms": l.FinishTimeoutMS,
+		"join lending quiet_timeout_ms":  l.QuietTimeoutMS,
+		"join lending pause_wait_ms":     l.PauseWaitMS,
+	})
 }
 
 func (s Serve) Validate() error {

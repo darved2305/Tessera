@@ -9,11 +9,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -34,6 +36,7 @@ type script struct {
 	Hang    bool     `json:"hang"`
 	Hangup  bool     `json:"hangup"`
 	NoDone  bool     `json:"no_done"`
+	Stuck   bool     `json:"stuck"`
 	PauseMS int      `json:"pause_ms"`
 }
 
@@ -47,8 +50,14 @@ func runScriptedEngine(directory string, args []string) {
 	}
 	argument := func(name string) string { return args[slices.Index(args, name)+1] }
 	mux := http.NewServeMux()
+	if wait, err := time.ParseDuration(os.Getenv("SCRIPTED_LOAD_TIME")); err == nil {
+		time.Sleep(wait)
+	}
 	mux.HandleFunc("GET /health", func(http.ResponseWriter, *http.Request) {})
-	mux.HandleFunc("GET /slots", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "[]") })
+	var working, stuck atomic.Int32
+	mux.HandleFunc("GET /slots", func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode([]map[string]any{{"is_processing": working.Load()+stuck.Load() > 0}})
+	})
 	mux.HandleFunc("GET /props", func(w http.ResponseWriter, _ *http.Request) {
 		slots, _ := strconv.Atoi(argument("--parallel"))
 		json.NewEncoder(w).Encode(map[string]any{"build_info": "scripted", "model_path": argument("--model"), "total_slots": slots,
@@ -68,6 +77,8 @@ func runScriptedEngine(directory string, args []string) {
 		json.NewEncoder(w).Encode(map[string]any{"tokens": tokens})
 	})
 	mux.HandleFunc("POST /", func(w http.ResponseWriter, r *http.Request) {
+		working.Add(1)
+		defer working.Add(-1)
 		body, _ := io.ReadAll(r.Body)
 		content, err := os.ReadFile(filepath.Join(directory, "script.json"))
 		play := script{Events: []string{chatEvent(`{"content":"ok"}`, "")}}
@@ -89,6 +100,10 @@ func runScriptedEngine(directory string, args []string) {
 			time.Sleep(time.Duration(play.PauseMS) * time.Millisecond)
 			io.WriteString(w, "data: "+event+"\n\n")
 			w.(http.Flusher).Flush()
+		}
+		if play.Stuck {
+			signal.Ignore(syscall.SIGTERM)
+			stuck.Add(1)
 		}
 		if play.Hang {
 			<-r.Context().Done()

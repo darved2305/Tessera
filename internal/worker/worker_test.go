@@ -77,7 +77,7 @@ func TestShortDetailKeepsOneBoundedLine(t *testing.T) {
 func TestExecutorEnforcesItsOwnLimits(t *testing.T) {
 	e := newExecutor(newStatusBoard(&tesserav1.WorkerStatus{}), discard())
 	accepts := func(attempt string) bool {
-		_, _, accepted := e.begin(attempt)
+		_, _, accepted := e.begin(attempt, func(error) {})
 		return accepted
 	}
 	if accepts("before the engine is ready") {
@@ -100,5 +100,18 @@ func TestExecutorEnforcesItsOwnLimits(t *testing.T) {
 	e.drain()
 	if accepts("e") {
 		t.Fatal("accepted work while draining")
+	}
+}
+
+func TestPausedExecutorTakesNothing(t *testing.T) {
+	e := newExecutor(newStatusBoard(&tesserav1.WorkerStatus{}), discard())
+	e.use(&scriptedRunner{}, "digest", 1)
+	e.pause()
+	if _, _, accepted := e.begin("while paused", func(error) {}); accepted {
+		t.Fatal("a paused computer accepted work")
+	}
+	e.resume()
+	if _, _, accepted := e.begin("after resume", func(error) {}); !accepted {
+		t.Fatal("work was refused after the pause")
 	}
 }

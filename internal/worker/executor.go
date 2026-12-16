@@ -20,6 +20,8 @@ import (
 	"github.com/darved2305/Tessera/internal/scheduler"
 )
 
+var errReturned = errors.New("the owner took the computer back")
+
 type chatRunner interface {
 	Chat(ctx context.Context, request engine.ChatRequest, emit func(string) error) (engine.Result, error)
 }
@@ -41,7 +43,8 @@ type executor struct {
 	profile  *scheduler.Profile
 	window   int
 	draining bool
-	active   map[string]struct{}
+	paused   bool
+	active   map[string]*activeAttempt
 	pending  int
 	idle     chan struct{}
 	running  sync.WaitGroup
@@ -49,8 +52,13 @@ type executor struct {
 	logger   *slog.Logger
 }
 
+type activeAttempt struct {
+	stop    context.CancelCauseFunc
+	visible bool
+}
+
 func newExecutor(board *statusBoard, logger *slog.Logger) *executor {
-	return &executor{active: make(map[string]struct{}), board: board, logger: logger}
+	return &executor{active: make(map[string]*activeAttempt), board: board, logger: logger}
 }
 
 func (e *executor) use(runner chatRunner, modelSHA256 string, slots int) {
@@ -132,6 +140,42 @@ func (e *executor) drain() {
 	e.draining = true
 }
 
+func (e *executor) pause() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.paused = true
+	for _, current := range e.active {
+		if !current.visible {
+			current.stop(errReturned)
+		}
+	}
+}
+
+func (e *executor) stopAll() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, current := range e.active {
+		current.stop(errReturned)
+	}
+}
+
+func (e *executor) resume() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.paused = false
+}
+
+func (e *executor) show(attempt string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	current := e.active[attempt]
+	if current == nil || e.paused && !current.visible {
+		return false
+	}
+	current.visible = true
+	return true
+}
+
 func (e *executor) waitIdle(timeout time.Duration) bool {
 	e.mu.Lock()
 	if e.pending == 0 {
@@ -153,13 +197,13 @@ func (e *executor) waitIdle(timeout time.Duration) bool {
 	}
 }
 
-func (e *executor) begin(attempt string) (chatRunner, string, bool) {
+func (e *executor) begin(attempt string, stop context.CancelCauseFunc) (chatRunner, string, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, repeated := e.active[attempt]; repeated || e.draining || e.runner == nil || len(e.active) >= e.slots {
+	if _, repeated := e.active[attempt]; repeated || e.draining || e.paused || e.runner == nil || len(e.active) >= e.slots {
 		return nil, "", false
 	}
-	e.active[attempt] = struct{}{}
+	e.active[attempt] = &activeAttempt{stop: stop}
 	return e.runner, e.model, true
 }
 
@@ -193,7 +237,9 @@ func (e *executor) start(ctx context.Context, client tesserav1.WorkerServiceClie
 func (e *executor) run(ctx context.Context, client tesserav1.WorkerServiceClient, session, attempt string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	runner, model, accepted := e.begin(attempt)
+	working, stopWorking := context.WithCancelCause(ctx)
+	defer stopWorking(nil)
+	runner, model, accepted := e.begin(attempt, stopWorking)
 	release := sync.OnceFunc(func() {
 		if accepted {
 			e.end(attempt)
@@ -232,10 +278,13 @@ func (e *executor) run(ctx context.Context, client tesserav1.WorkerServiceClient
 
 	if start.DeadlineMs > 0 {
 		var stop context.CancelFunc
-		ctx, stop = context.WithTimeout(ctx, time.Duration(start.DeadlineMs)*time.Millisecond)
+		working, stop = context.WithTimeout(working, time.Duration(start.DeadlineMs)*time.Millisecond)
 		defer stop()
 	}
 	send := func(output *tesserav1.Output) error {
+		if !start.Restartable && !e.show(attempt) {
+			return errReturned
+		}
 		return stream.Send(&tesserav1.RunRequest{Message: &tesserav1.RunRequest_Output{Output: output}})
 	}
 	request := chatRequest(start)
@@ -244,15 +293,15 @@ func (e *executor) run(ctx context.Context, client tesserav1.WorkerServiceClient
 	earlierTurn := findEarlier(runner, start.EarlierTurn)
 	var result engine.Result
 	if start.Api == tesserav1.API_API_UNSPECIFIED {
-		result, err = runner.Chat(ctx, request, func(text string) error { return send(&tesserav1.Output{Text: text}) })
+		result, err = runner.Chat(working, request, func(text string) error { return send(&tesserav1.Output{Text: text}) })
 	} else {
-		result, err = passThrough(ctx, runner, start, send)
+		result, err = passThrough(working, runner, start, send)
 	}
 	if err == nil {
 		e.learn(startedWith, result.Timings)
 	}
 	release()
-	finished := describeResult(result, err, ctx.Err())
+	finished := describeResult(result, err, context.Cause(working))
 	finished.EarlierTurn = earlierTurn
 	if known, supported := runner.(finder); supported {
 		finished.MemoryAgeMs = uint64(known.Age().Milliseconds())
@@ -332,7 +381,9 @@ func describeResult(result engine.Result, err, stopped error) *tesserav1.Finishe
 		return finished
 	}
 	outcome := tesserav1.Outcome_OUTCOME_FAILED
-	if refused, ok := errors.AsType[*engine.StatusError](err); ok && refused.Status >= 400 && refused.Status < 500 {
+	if errors.Is(err, errReturned) || errors.Is(stopped, errReturned) {
+		outcome, err = tesserav1.Outcome_OUTCOME_REJECTED, errReturned
+	} else if refused, ok := errors.AsType[*engine.StatusError](err); ok && refused.Status >= 400 && refused.Status < 500 {
 		return &tesserav1.Finished{Outcome: tesserav1.Outcome_OUTCOME_INVALID, Detail: shortDetail(errors.New(refused.Message))}
 	} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(stopped, context.DeadlineExceeded) {
 		outcome = tesserav1.Outcome_OUTCOME_DEADLINE_EXCEEDED

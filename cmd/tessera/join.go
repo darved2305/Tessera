@@ -12,6 +12,7 @@ import (
 	"github.com/darved2305/Tessera/internal/access"
 	"github.com/darved2305/Tessera/internal/config"
 	"github.com/darved2305/Tessera/internal/memory"
+	"github.com/darved2305/Tessera/internal/owner"
 	"github.com/darved2305/Tessera/internal/worker"
 )
 
@@ -26,6 +27,14 @@ func joinCluster(ctx context.Context, args []string, _, stderr io.Writer) error 
 	flags.BoolVar(&cfg.Memory.Enabled, "save-conversations", cfg.Memory.Enabled, "keep recent conversations on disk so they resume quickly")
 	flags.IntVar(&cfg.Memory.LimitMB, "save-limit-mb", cfg.Memory.LimitMB, "most disk space used by saved conversations")
 	flags.StringVar(&cfg.Join.Until, "until", cfg.Join.Until, "give the machine back at this `time`: 18:00, 90m or an RFC 3339 time")
+	flags.Func("when-idle", "lend only after this `time` without keyboard, mouse or heavy use, such as 5m (macOS)", func(value string) error {
+		idle, err := time.ParseDuration(value)
+		if err != nil || idle < time.Second {
+			return errors.New("must be a length of at least 1s, such as 5m")
+		}
+		cfg.Join.Lending.IdleAfterMS = int(idle.Milliseconds())
+		return nil
+	})
 	simulated := flags.Bool("simulate", false, "join without an inference engine, for testing")
 	flags.IntVar(&cfg.Join.SimulatedPromptRate, "simulated-prompt-rate", cfg.Join.SimulatedPromptRate, "prompt `tokens` per second with --simulate")
 	flags.IntVar(&cfg.Join.SimulatedOutputRate, "simulated-output-rate", cfg.Join.SimulatedOutputRate, "output `tokens` per second with --simulate")
@@ -107,6 +116,15 @@ func joinCluster(ctx context.Context, args []string, _, stderr io.Writer) error 
 		},
 		DialOptions: token.DialOptions(),
 		Until:       until,
+		Lending: worker.Lending{
+			Directory:     directory,
+			Rules:         owner.Rules{IdleAfter: config.Milliseconds(cfg.Join.Lending.IdleAfterMS), BusyCPUPercent: float64(cfg.Join.Lending.BusyCPUPercent)},
+			CheckInterval: config.Milliseconds(cfg.Join.Lending.CheckIntervalMS),
+			InputInterval: config.Milliseconds(cfg.Join.Lending.InputIntervalMS),
+			CPUWindow:     config.Milliseconds(cfg.Join.Lending.CPUWindowMS),
+			FinishTimeout: config.Milliseconds(cfg.Join.Lending.FinishTimeoutMS),
+			QuietTimeout:  config.Milliseconds(cfg.Join.Lending.QuietTimeoutMS),
+		},
 	}, logger.With("worker", cfg.Join.WorkerID))
 	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 		return nil

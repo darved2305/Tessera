@@ -251,7 +251,7 @@ func (c *Coordinator) assign() {
 
 func (c *Coordinator) forward(ctx context.Context, current *attempt, request Request, emit func(*tesserav1.Output) error) (Answer, error) {
 	defer c.finishAttempt(current, errCallerDone)
-	start := &tesserav1.Start{Messages: request.Messages, MaxTokens: request.MaxTokens, Temperature: request.Temperature, Api: request.API, Body: request.EncodedBody}
+	start := &tesserav1.Start{Messages: request.Messages, MaxTokens: request.MaxTokens, Temperature: request.Temperature, Api: request.API, Body: request.EncodedBody, Restartable: !request.Stream}
 	if earlier := current.shape.earlier; earlier != nil {
 		start.EarlierTurn = earlier.key[:]
 	}

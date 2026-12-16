@@ -18,33 +18,43 @@ import (
 
 const (
 	maxDetailBytes = 256
+	quietInterval  = 10 * time.Millisecond
 )
 
-func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.Model, board *statusBoard, work *executor, storage memory.Config, calibration Calibration, stablePeriod time.Duration, retry Backoff, logger *slog.Logger) error {
+func superviseRuntime(ctx context.Context, lending *lender, cfg config.Engine, model *tesserav1.Model, board *statusBoard, work *executor, storage memory.Config, calibration Calibration, stablePeriod time.Duration, retry Backoff, logger *slog.Logger) error {
 	if err := memory.Prepare(storage.Directory); err != nil {
 		return err
 	}
 	cfg.SlotDirectory = storage.Directory
 	failures := 0
 	for {
+		lent, giveBack, allowed := lending.await(ctx)
+		if !allowed {
+			return nil
+		}
 		started := time.Now()
-		e, err := engine.Start(ctx, cfg, logger)
-		if ctx.Err() != nil {
+		e, err := engine.Start(lent, cfg, logger)
+		if lent.Err() != nil {
 			if err == nil {
 				e.Stop()
 			}
-			return nil
+			giveBack()
+			continue
 		}
 		if err != nil && failures == 0 {
+			giveBack()
 			return err
 		}
 		if err == nil {
 			logger.Info("engine ready", "pid", e.PID(), "load", e.LoadDuration().Round(time.Millisecond))
-			err = monitorEngine(ctx, e, cfg, model, board, work, storage, calibration, logger)
+			lending.setEngine(e.PID())
+			err = monitorEngine(lent, lending.config, e, cfg, model, board, work, storage, calibration, logger)
 			e.Stop()
-			if ctx.Err() != nil {
-				return nil
-			}
+		}
+		stopped := lent.Err() != nil
+		giveBack()
+		if stopped {
+			continue
 		}
 		if time.Since(started) > stablePeriod {
 			failures = 0
@@ -68,7 +78,7 @@ func superviseRuntime(ctx context.Context, cfg config.Engine, model *tesserav1.M
 	}
 }
 
-func monitorEngine(ctx context.Context, e *engine.Engine, cfg config.Engine, model *tesserav1.Model, board *statusBoard, work *executor, storage memory.Config, calibration Calibration, logger *slog.Logger) error {
+func monitorEngine(ctx context.Context, lending Lending, e *engine.Engine, cfg config.Engine, model *tesserav1.Model, board *statusBoard, work *executor, storage memory.Config, calibration Calibration, logger *slog.Logger) error {
 	properties := e.Properties()
 	loaded := proto.CloneOf(model)
 	loaded.Quantization = properties.Quantization
@@ -76,6 +86,9 @@ func monitorEngine(ctx context.Context, e *engine.Engine, cfg config.Engine, mod
 	storage.Identity = fmt.Sprintf("%s %s %d", loaded.Sha256, properties.Build, properties.ContextPerSlot)
 	measured, err := calibration.run(ctx, e.Client(), storage.Identity+" on "+cfg.GPULayers+" layers", properties.Slots)
 	if err != nil {
+		if returning(ctx) {
+			e.Kill()
+		}
 		return err
 	}
 	loaded.TokensPerByte = measured.TokensPerByte
@@ -89,10 +102,26 @@ func monitorEngine(ctx context.Context, e *engine.Engine, cfg config.Engine, mod
 	}
 	defer func() {
 		work.withdraw()
+		savingTime := storage.TransferTimeout
+		if returning(ctx) {
+			savingTime = min(savingTime, lending.FinishTimeout)
+			board.update(func(status *tesserav1.WorkerStatus) {
+				status.Health = tesserav1.RuntimeHealth_RUNTIME_HEALTH_STARTING
+				status.BusySlots = nil
+			})
+		}
+		if returning(ctx) && !becomesQuiet(ctx, e.Client(), lending.QuietTimeout) {
+			logger.Info("stopped the engine at once because it was still busy")
+			e.Kill()
+		}
 		if e.Err() == nil {
-			saving, cancel := context.WithTimeout(context.WithoutCancel(ctx), storage.TransferTimeout)
+			saving, cancel := context.WithTimeout(context.WithoutCancel(ctx), savingTime)
 			defer cancel()
-			remembered.SaveAll(saving)
+			if returning(ctx) {
+				remembered.SaveContinued(saving)
+			} else {
+				remembered.SaveAll(saving)
+			}
 			measured.Speeds = board.snapshot().GetSpeeds()
 			if err := calibration.save(measured); err != nil {
 				logger.Warn("save measured speed", "error", err)
@@ -136,6 +165,21 @@ func monitorEngine(ctx context.Context, e *engine.Engine, cfg config.Engine, mod
 				status.BusySlots = &reported
 			}
 		})
+	}
+}
+
+func becomesQuiet(ctx context.Context, client *engine.Client, timeout time.Duration) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	for {
+		if busy, err := client.BusySlots(ctx); err == nil && busy == 0 {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(quietInterval):
+		}
 	}
 }
 

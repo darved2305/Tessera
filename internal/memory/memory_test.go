@@ -627,3 +627,28 @@ func TestPromptsAreComparedOnlyWhenReuseFellShort(t *testing.T) {
 		t.Fatal("two different conversations were compared")
 	}
 }
+
+func TestOnlyContinuedConversationsAreSavedForTheOwner(t *testing.T) {
+	config := settings(t.TempDir())
+	m, fake := open(t, 2, config)
+	talk, once := begin("talk"), begin("once")
+	talk.ask(t, m)
+	once.ask(t, m)
+	m.SaveContinued(t.Context())
+	if fake.saves != 0 {
+		t.Fatalf("%d requests without a follow-up were written to disk", fake.saves)
+	}
+	talk.ask(t, m)
+	m.SaveContinued(t.Context())
+	if fake.saves != 1 {
+		t.Fatalf("wrote %d conversations, want the one that was continued", fake.saves)
+	}
+	restarted, again := open(t, 2, config)
+	if reused := talk.ask(t, restarted); reused < 800 || again.restores != 1 {
+		t.Fatalf("reused %d characters after %d restores", reused, again.restores)
+	}
+	restarted.SaveContinued(t.Context())
+	if again.saves != 1 {
+		t.Fatalf("a restored conversation that grew was written %d times", again.saves)
+	}
+}

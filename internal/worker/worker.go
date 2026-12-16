@@ -12,12 +12,14 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
 	"github.com/darved2305/Tessera/internal/config"
 	"github.com/darved2305/Tessera/internal/engine"
 	"github.com/darved2305/Tessera/internal/hardware"
 	"github.com/darved2305/Tessera/internal/memory"
+	"github.com/darved2305/Tessera/internal/owner"
 )
 
 type Timing struct {
@@ -39,6 +41,7 @@ type Config struct {
 	Timing      Timing
 	DialOptions []grpc.DialOption
 	Until       time.Time
+	Lending     Lending
 }
 
 func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
@@ -66,10 +69,12 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	}
 	ctx, fail := context.WithCancelCause(ctx)
 	defer fail(nil)
-	runtimeCtx, stopRuntime := context.WithCancel(context.WithoutCancel(ctx))
+	reporter := owner.NewReporter(cfg.Lending.Directory, cfg.ID)
+	defer reporter.Close()
+	runtimeCtx, stopRuntime := context.WithCancelCause(context.WithoutCancel(ctx))
 	var runtime sync.WaitGroup
 	stop := func() {
-		stopRuntime()
+		stopRuntime(context.Cause(ctx))
 		runtime.Wait()
 	}
 	defer stop()
@@ -79,11 +84,26 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		SavesConversations: cfg.Memory.Directory != "" && !cfg.Simulated,
 	})
 	work := newExecutor(board, logger)
+	var model *tesserav1.Model
+	if !cfg.Simulated {
+		if model, err = describeModel(ctx, cfg.Engine); err != nil {
+			return err
+		}
+	}
+	lending := newLender(cfg.Lending, reporter, model.GetSizeBytes(), work, board, logger)
+	if err := lending.prepare(ctx); err != nil {
+		return err
+	}
+	watchCtx, stopWatching := context.WithCancel(ctx)
+	var watching sync.WaitGroup
+	defer watching.Wait()
+	defer stopWatching()
+	watching.Go(func() { lending.run(watchCtx) })
 	if cfg.Simulated {
 		if cfg.Simulation.PromptTokensPerSecond <= 0 || cfg.Simulation.GenerationTokensPerSecond <= 0 || cfg.Engine.Slots < 1 {
 			return errors.New("simulated speeds and slots must be positive")
 		}
-		model := simulatedModelInfo()
+		model = simulatedModelInfo()
 		model.ContextPerSlot = uint32(cfg.Engine.ContextPerSlot)
 		measured, err := cfg.Calibration.run(ctx, cfg.Simulation, fmt.Sprintf("simulated %v", cfg.Simulation), cfg.Engine.Slots)
 		if err != nil {
@@ -99,12 +119,11 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 			status.Speeds = measured.Speeds
 		})
 	} else {
-		model, err := describeModel(ctx, cfg.Engine)
-		if err != nil {
-			return err
-		}
+		offered := proto.CloneOf(model)
+		offered.ContextPerSlot = uint32(cfg.Engine.ContextPerSlot)
+		board.update(func(status *tesserav1.WorkerStatus) { status.Models = []*tesserav1.Model{offered} })
 		runtime.Go(func() {
-			if err := superviseRuntime(runtimeCtx, cfg.Engine, model, board, work, cfg.Memory, cfg.Calibration, cfg.Timing.StableEngine, cfg.Timing.Retry, logger); err != nil {
+			if err := superviseRuntime(runtimeCtx, lending, cfg.Engine, model, board, work, cfg.Memory, cfg.Calibration, cfg.Timing.StableEngine, cfg.Timing.Retry, logger); err != nil {
 				fail(&runtimeError{err})
 			}
 		})

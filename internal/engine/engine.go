@@ -87,6 +87,15 @@ func (e *Engine) Err() error {
 	}
 }
 
+func (e *Engine) Kill() {
+	e.stopOnce.Do(func() {
+		close(e.stopping)
+		syscall.Kill(-e.guard.Process.Pid, syscall.SIGKILL)
+	})
+	<-e.done
+	e.client.http.CloseIdleConnections()
+}
+
 func (e *Engine) Stop() {
 	e.stopOnce.Do(func() {
 		close(e.stopping)

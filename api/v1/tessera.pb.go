@@ -887,6 +887,7 @@ type Start struct {
 	Api           API                    `protobuf:"varint,6,opt,name=api,proto3,enum=tessera.v1.API" json:"api,omitempty"`
 	Body          []byte                 `protobuf:"bytes,7,opt,name=body,proto3" json:"body,omitempty"`
 	EarlierTurn   []byte                 `protobuf:"bytes,8,opt,name=earlier_turn,json=earlierTurn,proto3" json:"earlier_turn,omitempty"`
+	Restartable   bool                   `protobuf:"varint,9,opt,name=restartable,proto3" json:"restartable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -975,6 +976,13 @@ func (x *Start) GetEarlierTurn() []byte {
 		return x.EarlierTurn
 	}
 	return nil
+}
+
+func (x *Start) GetRestartable() bool {
+	if x != nil {
+		return x.Restartable
+	}
+	return false
 }
 
 type ChatMessage struct {
@@ -1781,6 +1789,7 @@ type WorkerStatus struct {
 	Speeds               []*Speed               `protobuf:"bytes,8,rep,name=speeds,proto3" json:"speeds,omitempty"`
 	LeavesInMs           *uint64                `protobuf:"varint,9,opt,name=leaves_in_ms,json=leavesInMs,proto3,oneof" json:"leaves_in_ms,omitempty"`
 	SavesConversations   bool                   `protobuf:"varint,10,opt,name=saves_conversations,json=savesConversations,proto3" json:"saves_conversations,omitempty"`
+	Paused               bool                   `protobuf:"varint,11,opt,name=paused,proto3" json:"paused,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1881,6 +1890,13 @@ func (x *WorkerStatus) GetLeavesInMs() uint64 {
 func (x *WorkerStatus) GetSavesConversations() bool {
 	if x != nil {
 		return x.SavesConversations
+	}
+	return false
+}
+
+func (x *WorkerStatus) GetPaused() bool {
+	if x != nil {
+		return x.Paused
 	}
 	return false
 }
@@ -2517,7 +2533,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1d\n" +
 	"\n" +
-	"attempt_id\x18\x02 \x01(\tR\tattemptId\"\x9b\x02\n" +
+	"attempt_id\x18\x02 \x01(\tR\tattemptId\"\xbd\x02\n" +
 	"\x05Start\x12!\n" +
 	"\fmodel_sha256\x18\x01 \x01(\tR\vmodelSha256\x123\n" +
 	"\bmessages\x18\x02 \x03(\v2\x17.tessera.v1.ChatMessageR\bmessages\x12\x1d\n" +
@@ -2528,7 +2544,8 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"deadlineMs\x12!\n" +
 	"\x03api\x18\x06 \x01(\x0e2\x0f.tessera.v1.APIR\x03api\x12\x12\n" +
 	"\x04body\x18\a \x01(\fR\x04body\x12!\n" +
-	"\fearlier_turn\x18\b \x01(\fR\vearlierTurn\";\n" +
+	"\fearlier_turn\x18\b \x01(\fR\vearlierTurn\x12 \n" +
+	"\vrestartable\x18\t \x01(\bR\vrestartable\";\n" +
 	"\vChatMessage\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x18\n" +
 	"\acontent\x18\x02 \x01(\tR\acontent\"j\n" +
@@ -2591,7 +2608,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\aRuntime\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x18\n" +
-	"\abackend\x18\x03 \x01(\tR\abackend\"\xf8\x03\n" +
+	"\abackend\x18\x03 \x01(\tR\abackend\"\x90\x04\n" +
 	"\fWorkerStatus\x121\n" +
 	"\x06health\x18\x01 \x01(\x0e2\x19.tessera.v1.RuntimeHealthR\x06health\x12#\n" +
 	"\rhealth_detail\x18\x02 \x01(\tR\fhealthDetail\x12)\n" +
@@ -2606,7 +2623,8 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\fleaves_in_ms\x18\t \x01(\x04H\x02R\n" +
 	"leavesInMs\x88\x01\x01\x12/\n" +
 	"\x13saves_conversations\x18\n" +
-	" \x01(\bR\x12savesConversationsB\r\n" +
+	" \x01(\bR\x12savesConversations\x12\x16\n" +
+	"\x06paused\x18\v \x01(\bR\x06pausedB\r\n" +
 	"\v_busy_slotsB\x19\n" +
 	"\x17_available_memory_bytesB\x0f\n" +
 	"\r_leaves_in_ms\"\xa3\x01\n" +

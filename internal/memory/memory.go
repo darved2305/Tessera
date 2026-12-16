@@ -61,6 +61,7 @@ type Memory struct {
 
 type slot struct {
 	busy       bool
+	continued  bool
 	boundaries []prefix.Boundary
 	using      []prefix.Boundary
 	body       map[string]any
@@ -167,7 +168,8 @@ func (m *Memory) inSlot(ctx context.Context, wanted prefix.Conversation, body ma
 		return engine.Result{}, err
 	}
 	result, reply, err := generate(&chosen)
-	kept := slot{boundaries: append(wanted.Boundaries, reply), body: body, prompt: earlier.prompt, tokens: earlier.tokens}
+	kept := slot{boundaries: append(wanted.Boundaries, reply), body: body, prompt: earlier.prompt, tokens: earlier.tokens,
+		continued: earlier.continued || continues(earlier.boundaries, wanted.Boundaries)}
 	if err != nil {
 		if result.FirstVisibleText == nil {
 			kept = earlier
@@ -188,12 +190,18 @@ func (m *Memory) inSlot(ctx context.Context, wanted prefix.Conversation, body ma
 	return result, nil
 }
 
-func (m *Memory) SaveAll(ctx context.Context) {
+func (m *Memory) SaveAll(ctx context.Context) { m.saveSlots(ctx, func(slot) bool { return true }) }
+
+func (m *Memory) SaveContinued(ctx context.Context) {
+	m.saveSlots(ctx, func(kept slot) bool { return kept.continued })
+}
+
+func (m *Memory) saveSlots(ctx context.Context, wanted func(slot) bool) {
 	for i := range m.slots {
 		m.mu.Lock()
 		victim := m.slots[i]
 		m.mu.Unlock()
-		if !victim.busy {
+		if !victim.busy && wanted(victim) {
 			m.save(ctx, i, victim, 1)
 		}
 	}
@@ -237,12 +245,13 @@ func (m *Memory) acquire(ctx context.Context, wanted prefix.Conversation) (int, 
 	case continued:
 	case matched > 0:
 		m.save(ctx, chosen, victim, float64(lost)/float64(matched+lost))
-		victim.body = nil
+		victim.body, victim.continued = nil, false
 	default:
 		m.save(ctx, chosen, victim, 1)
 		victim = slot{}
 	}
 	if saved != nil {
+		victim.continued = true
 		m.restore(ctx, chosen, saved)
 	}
 	if err := ctx.Err(); err != nil {

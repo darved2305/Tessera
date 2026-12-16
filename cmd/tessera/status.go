@@ -159,6 +159,8 @@ func describeSlots(worker *tesserav1.Worker) string {
 	switch {
 	case !reporting(worker):
 		return "unknown"
+	case status.GetPaused():
+		return "paused"
 	case status.GetTotalSlots() == 0:
 		return "0"
 	default:

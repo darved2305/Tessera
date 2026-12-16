@@ -110,7 +110,7 @@ func (m *membership) recentModel(now time.Time, name string) (string, bool) {
 }
 
 func (m *member) ready() bool {
-	return m.state == tesserav1.SessionState_SESSION_STATE_CONNECTED &&
+	return m.state == tesserav1.SessionState_SESSION_STATE_CONNECTED && !m.status.GetPaused() &&
 		m.status.GetHealth() == tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY
 }
 

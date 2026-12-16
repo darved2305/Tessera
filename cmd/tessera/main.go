@@ -26,6 +26,7 @@ Usage:
   tessera bench [flags]             measure a local model
   tessera serve [flags]             start the coordinator
   tessera join [flags]              add this machine to a cluster
+  tessera pause [--until TIME]      take this computer back now, tessera resume lends it again
   tessera status [flags]            list the workers in a cluster
   tessera explain [flags]           show which follow-ups were slow and why
   tessera token create --id NAME    issue a worker token, also revoke and list
@@ -46,6 +47,8 @@ var commands = map[string]command{
 	"bench":    runBenchmark,
 	"serve":    serveCluster,
 	"join":     joinCluster,
+	"pause":    pauseLending,
+	"resume":   resumeLending,
 	"status":   showStatus,
 	"explain":  explainTurns,
 	"version":  showVersion,

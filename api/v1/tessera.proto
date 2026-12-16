@@ -66,6 +66,7 @@ message Start {
   API api = 6;
   bytes body = 7;
   bytes earlier_turn = 8;
+  bool restartable = 9;
 }
 
 enum API {
@@ -190,6 +191,7 @@ message WorkerStatus {
   repeated Speed speeds = 8;
   optional uint64 leaves_in_ms = 9;
   bool saves_conversations = 10;
+  bool paused = 11;
 }
 
 message Speed {

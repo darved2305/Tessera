@@ -652,3 +652,61 @@ func TestOnlyContinuedConversationsAreSavedForTheOwner(t *testing.T) {
 		t.Fatalf("a restored conversation that grew was written %d times", again.saves)
 	}
 }
+
+func TestPromptsThatNeverReturnAreNoLongerWritten(t *testing.T) {
+	m, fake := open(t, 1, settings(t.TempDir()))
+	for i := range 200 {
+		c := begin(fmt.Sprint("batch item ", i))
+		c.ask(t, m)
+	}
+	if fake.saves > 2*fewestWatched {
+		t.Fatalf("200 requests without a follow-up caused %d writes", fake.saves)
+	}
+	before := fake.saves
+	talk := begin("talk")
+	talk.ask(t, m)
+	talk.ask(t, m)
+	other := begin("other")
+	other.ask(t, m)
+	if reused := talk.ask(t, m); fake.saves != before+1 || reused < 800 {
+		t.Fatalf("a continued conversation was written %d times and reused %d characters", fake.saves-before, reused)
+	}
+	for i := range 40 {
+		a, b := begin(fmt.Sprint("chat a", i)), begin(fmt.Sprint("chat b", i))
+		a.ask(t, m)
+		b.ask(t, m)
+		a.ask(t, m)
+		b.ask(t, m)
+	}
+	first := begin("first")
+	first.ask(t, m)
+	before = fake.saves
+	again := begin("second")
+	again.ask(t, m)
+	if fake.saves != before+1 {
+		t.Fatal("first turns are still not written although they are followed up again")
+	}
+}
+
+func (c *chat) askInBackground(t *testing.T, m *Memory) {
+	t.Helper()
+	if _, err := m.Chat(t.Context(), engine.ChatRequest{Messages: *c, MaxTokens: 5, Background: true}, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBackgroundWorkUsesItsOwnSlotAndNeverTheDisk(t *testing.T) {
+	m, fake := open(t, 2, settings(t.TempDir()))
+	talk := begin("talk")
+	talk.ask(t, m)
+	for i := range 20 {
+		item := begin(fmt.Sprint("item ", i))
+		item.askInBackground(t, m)
+	}
+	if fake.saves != 0 || fake.restores != 0 {
+		t.Fatalf("background work caused %d writes and %d reads", fake.saves, fake.restores)
+	}
+	if reused := talk.ask(t, m); reused < 800 {
+		t.Fatalf("background work pushed out the conversation, %d characters were reused", reused)
+	}
+}

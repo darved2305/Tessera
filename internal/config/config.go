@@ -55,6 +55,7 @@ type Serve struct {
 	LearningWindow        int    `json:"learning_window"`
 	QueueTimeoutMS        int    `json:"queue_timeout_ms"`
 	MaxHeadStartMS        int    `json:"max_head_start_ms"`
+	MaxHoldMS             int    `json:"max_hold_ms"`
 	OfferTimeoutMS        int    `json:"offer_timeout_ms"`
 	KeptTurns             int    `json:"kept_turns"`
 	RereadTokens          int    `json:"explain_reread_tokens"`
@@ -183,6 +184,7 @@ func Default() Config {
 			LearningWindow:        20,
 			QueueTimeoutMS:        300_000,
 			MaxHeadStartMS:        20_000,
+			MaxHoldMS:             60_000,
 			OfferTimeoutMS:        1_000,
 			KeptTurns:             256,
 			RereadTokens:          256,

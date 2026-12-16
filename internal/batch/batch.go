@@ -19,6 +19,11 @@ import (
 	"time"
 )
 
+const (
+	PriorityHeader = "Tessera-Priority"
+	Background     = "background"
+)
+
 var Paths = []string{"/v1/chat/completions", "/v1/messages", "/v1/messages/count_tokens"}
 
 type Item struct {
@@ -238,6 +243,7 @@ func try(ctx context.Context, cfg Config, item Item) (*Response, time.Duration, 
 	request.Header.Set("Authorization", "Bearer "+cfg.Key)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", cfg.key(item))
+	request.Header.Set(PriorityHeader, Background)
 	answer, err := cfg.Client.Do(request)
 	if err != nil {
 		return nil, 0, err

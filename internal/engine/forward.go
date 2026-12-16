@@ -22,6 +22,8 @@ type ForwardRequest struct {
 	Path string
 	Body map[string]any
 	Slot *int
+
+	Background bool
 }
 
 type ForwardEvent struct {

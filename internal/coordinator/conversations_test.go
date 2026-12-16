@@ -271,3 +271,120 @@ func TestAbandonedRequestKeepsItsPlaceInTheQueue(t *testing.T) {
 		t.Fatal("a request that was not answered went to the back of the queue")
 	}
 }
+
+func inBackground(s shape) shape {
+	s.background = true
+	return s
+}
+
+func TestBackgroundWorkLeavesARestingConversationAlone(t *testing.T) {
+	m := fleet(t, 2, "a")
+	m.maxHold = time.Minute
+	long := strings.Repeat("x", 9000)
+	m.complete(start, m.place(start, talk(long)))
+	running := m.place(start, inBackground(talk("item 1")))
+	if running == nil {
+		t.Fatal("background work did not use the empty slot")
+	}
+	if got := m.place(start.Add(59*time.Second), inBackground(talk("item 2"))); got != nil {
+		t.Fatal("background work pushed out a conversation that may return")
+	}
+	m.complete(start.Add(50*time.Second), running)
+	second := m.place(start.Add(59*time.Second), inBackground(talk("item 2")))
+	if second == nil || second.work.ForgottenTokens != 0 {
+		t.Fatalf("background work did not reuse its own slot: %+v", second)
+	}
+	if _, known := m.members["a"].remembered[talk(long).prefixes[0].Key]; !known {
+		t.Fatal("the conversation was forgotten")
+	}
+	m.leaseTimeout, m.quietAfter = time.Hour, 0
+	if got := m.place(start.Add(61*time.Second), inBackground(talk("item 3"))); got == nil {
+		t.Fatal("a conversation that did not return blocks background work for good")
+	}
+}
+
+func TestHoldFollowsTheUsualPause(t *testing.T) {
+	var r returns
+	if got := r.patience(time.Minute); got != time.Minute {
+		t.Fatalf("got %v before any pause was seen", got)
+	}
+	r.gap.Add(2, 20)
+	if got := r.patience(time.Minute); got != time.Minute {
+		t.Fatalf("got %v after a single pause", got)
+	}
+	r.seen = enoughGaps
+	if got := r.patience(time.Minute); got != 10*time.Second {
+		t.Fatalf("got %v for pauses of 2 s", got)
+	}
+	r.gap.Add(200, 20)
+	if got := r.patience(time.Minute); got != time.Minute {
+		t.Fatalf("got %v, above the limit", got)
+	}
+}
+
+func TestInteractiveWorkTakesABackgroundSlotFirst(t *testing.T) {
+	m := fleet(t, 2, "a")
+	m.maxHold = 0
+	m.complete(start, m.place(start, talk("a conversation")))
+	m.complete(start.Add(time.Second), m.place(start, inBackground(talk("item"))))
+	m.place(start.Add(2*time.Second), talk("a new conversation"))
+	if held := m.members["a"].held; len(held) != 2 || held[0].background || held[1].background {
+		t.Fatalf("the older conversation was pushed out before the finished item: %+v", held)
+	}
+	if len(m.returns.paused) != 1 {
+		t.Fatalf("%d conversations are expected back, want only the interactive one", len(m.returns.paused))
+	}
+}
+
+func TestBackgroundWorkWaitsBehindEverythingElse(t *testing.T) {
+	s := serve(t)
+	defer s.stop()
+	c := s.coordinator
+	for i, background := range []bool{true, false, true, false} {
+		wanted := talk(fmt.Sprint(i))
+		wanted.background, wanted.turn = background, start.Add(time.Duration(i)*time.Second)
+		go c.reserve(t.Context(), wanted, nil)
+		for waiting := 0; waiting != i+1; {
+			c.mu.Lock()
+			waiting = len(c.waiting)
+			c.mu.Unlock()
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var got []time.Duration
+	for _, w := range c.waiting {
+		got = append(got, w.shape.turn.Sub(start)/time.Second)
+	}
+	if !slices.Equal(got, []time.Duration{1, 3, 0, 2}) {
+		t.Fatalf("the queue is %v", got)
+	}
+}
+
+func TestConversationWaitsForABackgroundItemInsteadOfPushingAnotherOut(t *testing.T) {
+	m := fleet(t, 2, "a")
+	m.maxHold = time.Minute
+	m.complete(start, m.place(start, talk(strings.Repeat("x", 9000))))
+	item := m.place(start, inBackground(talk("item")))
+	w := &waiter{shape: talk("a new conversation")}
+	place := func(now time.Time) *attempt {
+		return m.offer(now, scheduler.FastestFinish, m.candidates(now), w)
+	}
+	if got := place(start.Add(time.Millisecond)); got != nil {
+		t.Fatal("a new conversation pushed out another one although a background item ends soon")
+	}
+	m.complete(start.Add(200*time.Millisecond), item)
+	got := place(start.Add(200 * time.Millisecond))
+	if got == nil || got.work.ForgottenTokens != 0 {
+		t.Fatalf("it did not take the slot of the finished item: %+v", got)
+	}
+
+	m = fleet(t, 2, "a")
+	m.complete(start, m.place(start, talk(strings.Repeat("x", 9000))))
+	m.place(start, inBackground(talk("item")))
+	w = &waiter{shape: talk("a new conversation")}
+	place(start.Add(time.Millisecond))
+	if got := place(start.Add(time.Minute)); got == nil {
+		t.Fatal("it waits for good for an item that does not end")
+	}
+}

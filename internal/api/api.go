@@ -14,6 +14,7 @@ import (
 	"time"
 
 	tesserav1 "github.com/darved2305/Tessera/api/v1"
+	"github.com/darved2305/Tessera/internal/batch"
 	"github.com/darved2305/Tessera/internal/coordinator"
 	"github.com/darved2305/Tessera/internal/jobs"
 	"github.com/darved2305/Tessera/internal/prefix"
@@ -176,6 +177,11 @@ func (a *API) complete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, toAPIError(err))
 		return
 	}
+	request.Background, err = background(r)
+	if err != nil {
+		writeError(w, toAPIError(err))
+		return
+	}
 	r, cancel, err := a.limit(r)
 	if err != nil {
 		writeError(w, toAPIError(err))
@@ -198,6 +204,17 @@ func (a *API) limit(r *http.Request) (*http.Request, context.CancelFunc, error) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	return r.WithContext(ctx), cancel, nil
+}
+
+func background(r *http.Request) (bool, error) {
+	switch r.Header.Get(batch.PriorityHeader) {
+	case "", "normal":
+		return false, nil
+	case batch.Background:
+		return true, nil
+	default:
+		return false, invalid("%s must be normal or %s", batch.PriorityHeader, batch.Background)
+	}
 }
 
 func (a *API) deadline(r *http.Request) (time.Duration, error) {

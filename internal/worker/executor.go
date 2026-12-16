@@ -345,7 +345,7 @@ func passThrough(ctx context.Context, runner chatRunner, start *tesserav1.Start,
 		tesserav1.API_API_MESSAGES:     engine.MessagesPath,
 		tesserav1.API_API_COUNT_TOKENS: engine.CountTokensPath,
 	}[start.Api]
-	return forward.Forward(ctx, engine.ForwardRequest{Path: path, Body: body}, func(event engine.ForwardEvent) error {
+	return forward.Forward(ctx, engine.ForwardRequest{Path: path, Body: body, Background: start.Background}, func(event engine.ForwardEvent) error {
 		return send(&tesserav1.Output{Event: event.Data, Visible: event.Visible})
 	})
 }
@@ -355,7 +355,7 @@ func milliseconds(value float64) time.Duration {
 }
 
 func chatRequest(start *tesserav1.Start) engine.ChatRequest {
-	request := engine.ChatRequest{MaxTokens: int(start.MaxTokens), Temperature: start.Temperature}
+	request := engine.ChatRequest{MaxTokens: int(start.MaxTokens), Temperature: start.Temperature, Background: start.Background}
 	for _, message := range start.Messages {
 		request.Messages = append(request.Messages, engine.Message{Role: message.Role, Content: message.Content})
 	}

@@ -56,3 +56,15 @@ func TestParseActivity(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnWorkIsSubtracted(t *testing.T) {
+	for _, test := range []struct {
+		busy float64
+		own  time.Duration
+		want float64
+	}{{60, 10 * time.Second, 40}, {60, 0, 60}, {10, 10 * time.Second, 0}, {60, -time.Second, 60}} {
+		if got := withoutOwn(test.busy, test.own, 5*time.Second, 10); got != test.want {
+			t.Errorf("%v%% busy with %v of own work: got %v, want %v", test.busy, test.own, got, test.want)
+		}
+	}
+}

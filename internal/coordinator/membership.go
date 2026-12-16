@@ -62,6 +62,7 @@ type member struct {
 type membership struct {
 	leaseTimeout time.Duration
 	quietAfter   time.Duration
+	maxHold      time.Duration
 	retention    time.Duration
 	limit        int
 	members      map[workerID]*member

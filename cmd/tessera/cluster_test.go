@@ -246,12 +246,16 @@ func askAPI(t *testing.T, address, model, question string, tokens int, stream bo
 
 func askAPIContext(ctx context.Context, t *testing.T, address, model, question string, tokens int, stream bool) (*http.Response, error) {
 	t.Helper()
+	return sendChat(ctx, t, address, fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":%q}],"max_tokens":%d,"temperature":0,"stream":%v}`, model, question, tokens, stream))
+}
+
+func sendChat(ctx context.Context, t *testing.T, address, body string) (*http.Response, error) {
+	t.Helper()
 	key, err := os.ReadFile(stateOf(address) + "/api.key")
 	if err != nil {
 		t.Fatal(err)
 	}
 	api, _ := apiAddresses.Load(address)
-	body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":%q}],"max_tokens":%d,"temperature":0,"stream":%v}`, model, question, tokens, stream)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+api.(string)+"/v1/chat/completions", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)

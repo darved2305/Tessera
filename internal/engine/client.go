@@ -55,6 +55,7 @@ type ChatRequest struct {
 	Messages    []Message
 	MaxTokens   int
 	Temperature float64
+	Background  bool
 }
 
 type CompletionRequest struct {

@@ -67,6 +67,7 @@ message Start {
   bytes body = 7;
   bytes earlier_turn = 8;
   bool restartable = 9;
+  bool background = 10;
 }
 
 enum API {

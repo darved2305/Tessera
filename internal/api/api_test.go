@@ -407,3 +407,42 @@ func TestCodingToolErrorsUseItsFormat(t *testing.T) {
 		}
 	}
 }
+
+func TestPriorityHeader(t *testing.T) {
+	var seen []bool
+	server := start(t, func(_ context.Context, request coordinator.Request, _ coordinator.Emit) (coordinator.Answer, error) {
+		seen = append(seen, request.Background)
+		return coordinator.Answer{Text: "ok", Finished: &tesserav1.Finished{}}, nil
+	})
+	for _, value := range []string{"", "normal", "background", "urgent"} {
+		for _, body := range []string{`{"model":"m","messages":[{"role":"user","content":"hi"}]}`, `{"model":"m","messages":[{"role":"user","content":"hi"}],"tools":[]}`} {
+			seen = nil
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/v1/chat/completions", strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Authorization", "Bearer key")
+			request.Header.Set("Tessera-Priority", value)
+			response, err := http.DefaultClient.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+			if refused := response.StatusCode == 400; refused != (value == "urgent") || !refused && (len(seen) != 1 || seen[0] != (value == "background")) {
+				t.Errorf("%q: got status %d, background %v", value, response.StatusCode, seen)
+			}
+		}
+	}
+}
+
+func TestSavedRequestsRunInBackground(t *testing.T) {
+	background := false
+	handler := New(Config{RequestTimeout: time.Second, WriteTimeout: time.Second, MaxOutputTokens: 10, MaxMessages: 10},
+		fakeGenerator(func(_ context.Context, request coordinator.Request, _ coordinator.Emit) (coordinator.Answer, error) {
+			background = request.Background
+			return coordinator.Answer{Text: "ok", Finished: &tesserav1.Finished{}}, nil
+		}), func(string) bool { return true }, slog.New(slog.DiscardHandler))
+	if response := handler.Execute(t.Context(), "/v1/chat/completions", []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`)); response.StatusCode != 200 || !background {
+		t.Fatalf("got %+v, background %v", response, background)
+	}
+}

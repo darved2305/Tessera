@@ -87,6 +87,9 @@ func (f *flaky) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.tries[key]++
 	try := f.tries[key]
 	f.keys[r.Header.Get("Idempotency-Key")] = true
+	if r.Header.Get(PriorityHeader) != Background {
+		f.keys["not in background"] = true
+	}
 	f.mu.Unlock()
 	time.Sleep(5 * time.Millisecond)
 	switch {
@@ -112,6 +115,15 @@ func run(t *testing.T, server http.Handler, cfg Config, work []Item) map[string]
 	listening := httptest.NewServer(server)
 	t.Cleanup(listening.Close)
 	cfg.API, cfg.Key, cfg.Client = listening.URL, "key", listening.Client()
+	if f, ok := server.(*flaky); ok {
+		defer func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.keys["not in background"] {
+				t.Error("a batch request was not sent as background work")
+			}
+		}()
+	}
 	if cfg.RetryBase == 0 {
 		cfg.RetryBase, cfg.RetryMax = time.Millisecond, 20*time.Millisecond
 	}

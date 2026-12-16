@@ -100,6 +100,9 @@ func (a *API) forward(w http.ResponseWriter, r *http.Request, kind tesserav1.API
 func (a *API) forwardBody(w http.ResponseWriter, r *http.Request, control *http.ResponseController, kind tesserav1.API, body map[string]any) {
 	request, err := a.forwardRequest(w, kind, body)
 	if err == nil {
+		request.Background, err = background(r)
+	}
+	if err == nil {
 		var cancel func()
 		if r, cancel, err = a.limit(r); err == nil {
 			defer cancel()

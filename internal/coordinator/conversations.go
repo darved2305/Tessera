@@ -13,6 +13,7 @@ import (
 const (
 	mostConversations = 4096
 	hopelessGaps      = 5
+	enoughGaps        = 10
 	unknownShare      = 0.5
 )
 
@@ -20,6 +21,8 @@ type heldConversation struct {
 	prefixes []prefix.Boundary
 	attempt  attemptID
 	usedAt   time.Time
+
+	background bool
 }
 
 func (h heldConversation) last() prefix.Boundary { return h.prefixes[len(h.prefixes)-1] }
@@ -27,6 +30,12 @@ func (h heldConversation) last() prefix.Boundary { return h.prefixes[len(h.prefi
 func (m *member) slotFor(s shape) (taken int, lostBytes int) {
 	wanted := prefix.NewConversation(s.prefixes, s.parts)
 	oldest, closest, most, rest := -1, -1, 0, 0
+	sooner := func(a, b heldConversation) bool {
+		if a.background != b.background {
+			return a.background
+		}
+		return a.usedAt.Before(b.usedAt)
+	}
 	for i, held := range m.held {
 		if held.attempt != "" {
 			continue
@@ -38,7 +47,7 @@ func (m *member) slotFor(s shape) (taken int, lostBytes int) {
 		if worthwhile && (shared > most || shared == most && held.usedAt.Before(m.held[closest].usedAt)) {
 			closest, most, rest = i, shared, lost
 		}
-		if oldest < 0 || held.usedAt.Before(m.held[oldest].usedAt) {
+		if oldest < 0 || sooner(held, m.held[oldest]) {
 			oldest = i
 		}
 	}
@@ -62,7 +71,7 @@ func (m *member) hold(current *attempt) {
 		lost = m.held[taken].prefixes
 		m.held = slices.Delete(m.held, taken, taken+1)
 	}
-	m.held = append(m.held, heldConversation{prefixes: current.shape.prefixes, attempt: current.id})
+	m.held = append(m.held, heldConversation{prefixes: current.shape.prefixes, attempt: current.id, background: current.shape.background})
 	if lostBytes > 0 && !m.status.GetSavesConversations() {
 		m.forgetPrefixes(lost)
 	}
@@ -95,6 +104,38 @@ func (m *member) dropForgotten() {
 	})
 }
 
+func (m *membership) holds(now time.Time, current *member, s shape) bool {
+	if !s.background || m.maxHold == 0 {
+		return false
+	}
+	taken, lostBytes := current.slotFor(s)
+	if lostBytes == 0 || current.held[taken].background {
+		return false
+	}
+	return now.Sub(current.held[taken].usedAt) < m.returns.patience(m.maxHold)
+}
+
+func (m *membership) waitsForBackground(now time.Time, current *member, w *waiter, work scheduler.Work) bool {
+	speed, known := current.profile.At(1)
+	if w.shape.background || work.ForgottenTokens == 0 || !known {
+		return false
+	}
+	loss := time.Duration(work.ForgottenTokens / speed.PromptPerSecond * float64(time.Second))
+	soonest := loss
+	for _, running := range current.attempts {
+		if running.shape.background && !running.ended {
+			soonest = min(soonest, current.left(now, running))
+		}
+	}
+	if soonest >= loss {
+		return false
+	}
+	if w.giveUp.IsZero() {
+		w.giveUp = now.Add(loss)
+	}
+	return now.Before(w.giveUp)
+}
+
 func continued(prefixes []prefix.Boundary, last prefix.Key) bool {
 	return slices.ContainsFunc(prefixes, func(boundary prefix.Boundary) bool { return boundary.Key == last })
 }
@@ -107,10 +148,11 @@ type returns struct {
 	paused map[prefix.Key]pausedConversation
 	share  scheduler.Average
 	gap    scheduler.Average
+	seen   int
 }
 
 func (r *returns) pause(s shape, now time.Time, window int) {
-	if len(s.prefixes) == 0 {
+	if len(s.prefixes) == 0 || s.background {
 		return
 	}
 	r.giveUp(now, window)
@@ -148,16 +190,28 @@ func (r *returns) giveUp(now time.Time, window int) {
 
 func (r *returns) arrive(s *shape, now time.Time, headStart time.Duration, window int) {
 	s.began, s.turn = now, now
+	if s.background {
+		return
+	}
 	for i := len(s.prefixes) - 1; i >= 0; i-- {
 		if paused, known := r.paused[s.prefixes[i].Key]; known {
 			delete(r.paused, s.prefixes[i].Key)
 			r.share.Add(1, window)
 			r.gap.Add(now.Sub(paused.since).Seconds(), window)
+			r.seen = min(r.seen+1, enoughGaps)
 			s.began = paused.began
 			s.turn = now.Add(-min(now.Sub(paused.began), headStart))
 			return
 		}
 	}
+}
+
+func (r *returns) patience(longest time.Duration) time.Duration {
+	gap, observed := r.gap.Value()
+	if !observed || r.seen < enoughGaps {
+		return longest
+	}
+	return min(time.Duration(hopelessGaps*gap*float64(time.Second)), longest)
 }
 
 func (r *returns) chance(idle time.Duration) float64 {

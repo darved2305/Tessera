@@ -52,8 +52,12 @@ func ReadOtherCPU(ctx context.Context, window time.Duration, own []int) (float64
 	if err != nil {
 		return 0, err
 	}
-	ours := max(after-before, 0).Seconds() / float64(seconds*runtime.NumCPU()) * 100
-	return max(busy-ours, 0), nil
+	return withoutOwn(busy, after-before, time.Duration(seconds)*time.Second, runtime.NumCPU()), nil
+}
+
+func withoutOwn(busy float64, own, window time.Duration, cores int) float64 {
+	ours := max(own, 0).Seconds() / (window.Seconds() * float64(cores)) * 100
+	return max(busy-ours, 0)
 }
 
 func parseProcessorUse(output []byte) (float64, error) {

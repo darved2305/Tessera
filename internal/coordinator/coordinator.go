@@ -53,6 +53,7 @@ type Config struct {
 	Policy              scheduler.Policy
 	LearningWindow      int
 	MaxHeadStart        time.Duration
+	MaxHold             time.Duration
 	KeptTurns           int
 	RereadTokens        int
 	Approvals           func() (Approvals, error)
@@ -89,6 +90,9 @@ func New(config Config, logger *slog.Logger) (*Coordinator, error) {
 	if config.LearningWindow < 1 || config.MaxQueue < 1 || config.MaxAttempts < 1 || config.QueueTimeout <= 0 || config.OfferTimeout <= 0 {
 		return nil, errors.New("queue, attempt, offer and learning limits must be positive")
 	}
+	if config.MaxHold < 0 {
+		return nil, errors.New("the time a slot is held for a conversation must not be negative")
+	}
 	if config.MaxHeadStart < 0 {
 		return nil, errors.New("the head start of running conversations must not be negative")
 	}
@@ -99,6 +103,7 @@ func New(config Config, logger *slog.Logger) (*Coordinator, error) {
 		return nil, fmt.Errorf("policy must be %s or %s", scheduler.FastestFinish, scheduler.LeastBusy)
 	}
 	members := newMembership(config.LeaseTimeout, config.Retention, config.MaxWorkers, config.LearningWindow)
+	members.maxHold = config.MaxHold
 	members.quietAfter = config.HeartbeatInterval * 3 / 2
 	if config.Approvals != nil {
 		approvals, err := config.Approvals()

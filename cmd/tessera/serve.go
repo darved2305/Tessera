@@ -58,6 +58,7 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 		LearningWindow:      cfg.Serve.LearningWindow,
 		QueueTimeout:        config.Milliseconds(cfg.Serve.QueueTimeoutMS),
 		MaxHeadStart:        config.Milliseconds(cfg.Serve.MaxHeadStartMS),
+		MaxHold:             config.Milliseconds(cfg.Serve.MaxHoldMS),
 		KeptTurns:           cfg.Serve.KeptTurns,
 		RereadTokens:        cfg.Serve.RereadTokens,
 		OfferTimeout:        config.Milliseconds(cfg.Serve.OfferTimeoutMS),

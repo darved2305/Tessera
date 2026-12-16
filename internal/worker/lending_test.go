@@ -23,6 +23,7 @@ type lentWorker struct {
 	idle      atomic.Int64
 	cpu       atomic.Int64
 	broken    atomic.Bool
+	cpuBroken atomic.Bool
 }
 
 func lend(t *testing.T, wire *network, id string, rules owner.Rules, options ...func(*link)) *lentWorker {
@@ -43,6 +44,9 @@ func lend(t *testing.T, wire *network, id string, rules owner.Rules, options ...
 				return time.Duration(w.idle.Load()), nil
 			},
 			otherCPU: func(ctx context.Context, window time.Duration, _ []int) (float64, error) {
+				if w.cpuBroken.Load() {
+					return 0, errors.New("unreadable")
+				}
 				return float64(w.cpu.Load()), pause(ctx, window.Seconds())
 			},
 			memory: func() (hardware.MemoryStatus, error) { return hardware.MemoryStatus{Pressure: "warning"}, nil },
@@ -199,9 +203,10 @@ func TestOwnerUseStopsAndRestartsLending(t *testing.T) {
 			begin, end func()
 			within     time.Duration
 		}{
-			"input":       {func() { lent.idle.Store(int64(time.Millisecond)) }, func() { lent.idle.Store(int64(time.Hour)) }, 700 * time.Millisecond},
-			"build":       {func() { lent.cpu.Store(80) }, func() { lent.cpu.Store(5) }, 11 * time.Second},
-			"broken read": {func() { lent.broken.Store(true) }, func() { lent.broken.Store(false) }, 700 * time.Millisecond},
+			"input":                 {func() { lent.idle.Store(int64(time.Millisecond)) }, func() { lent.idle.Store(int64(time.Hour)) }, 700 * time.Millisecond},
+			"build":                 {func() { lent.cpu.Store(80) }, func() { lent.cpu.Store(5) }, 11 * time.Second},
+			"broken processor read": {func() { lent.cpuBroken.Store(true) }, func() { lent.cpuBroken.Store(false) }, 11 * time.Second},
+			"broken read":           {func() { lent.broken.Store(true) }, func() { lent.broken.Store(false) }, 700 * time.Millisecond},
 		} {
 			use.begin()
 			time.Sleep(use.within)

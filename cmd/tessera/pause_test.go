@@ -178,3 +178,56 @@ func TestPauseRefusesBadInput(t *testing.T) {
 		}
 	}
 }
+
+func TestPauseWritesOnlyContinuedConversations(t *testing.T) {
+	_, address := startCoordinator(t, "127.0.0.1:0")
+	settings := filepath.Join(t.TempDir(), "tessera.json")
+	if err := os.WriteFile(settings, []byte(`{"memory":{"min_saving_ms":0,"min_free_mb":0}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mine := lendComputer(t, address, "mine", "--config", settings)
+	awaitWorker(t, address, "mine", "available", free)
+	mine.play(t, script{Events: []string{chatEvent(`{"content":"ok"}`, "")}})
+	saved := func() int {
+		t.Helper()
+		names, err := filepath.Glob(filepath.Join(mine.script, "asked-*.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, name := range names {
+			content, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasPrefix(string(content), "/slots/") {
+				count++
+			}
+		}
+		return count
+	}
+	ask := func(messages string) {
+		t.Helper()
+		response, err := sendChat(t.Context(), t, address, `{"model":"scripted.gguf","max_tokens":5,"messages":[`+messages+`]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readConversation(t, response); got.status != 200 {
+			t.Fatalf("got %+v", got)
+		}
+	}
+	first := `{"role":"user","content":"hello"}`
+	ask(first)
+	mine.tell(t, "pause")
+	if count := saved(); count != 0 {
+		t.Fatalf("a single request was written to disk %d times", count)
+	}
+	mine.tell(t, "resume")
+	awaitWorker(t, address, "mine", "available again", free)
+	ask(first)
+	ask(first + `,{"role":"assistant","content":"ok"},{"role":"user","content":"and now?"}`)
+	mine.tell(t, "pause")
+	if count := saved(); count != 1 {
+		t.Fatalf("a continued conversation was written %d times", count)
+	}
+}

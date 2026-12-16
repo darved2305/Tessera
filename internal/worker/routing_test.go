@@ -109,6 +109,8 @@ func replayFleet(t *testing.T, sticky bool, speeds []replay.Speed, turns []repla
 	return result
 }
 
+const background = "background "
+
 type asker func(turn replay.Turn, emit func(string) error) (replay.Work, error)
 
 func stickySessions(engines []*replay.Engine) asker {
@@ -162,7 +164,7 @@ func throughCoordinator(t *testing.T, engines []*replay.Engine, speeds []replay.
 		c.expect(t, id, connected)
 	}
 	ask := func(turn replay.Turn, emit func(string) error) (replay.Work, error) {
-		request := coordinator.Request{Model: "model", MaxTokens: uint32(turn.MaxTokens), Stream: true}
+		request := coordinator.Request{Model: "model", MaxTokens: uint32(turn.MaxTokens), Stream: true, Background: strings.HasPrefix(turn.Session, background)}
 		for _, message := range turn.Messages {
 			request.Messages = append(request.Messages, &tesserav1.ChatMessage{Role: message.Role, Content: message.Content})
 		}

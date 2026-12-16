@@ -888,6 +888,7 @@ type Start struct {
 	Body          []byte                 `protobuf:"bytes,7,opt,name=body,proto3" json:"body,omitempty"`
 	EarlierTurn   []byte                 `protobuf:"bytes,8,opt,name=earlier_turn,json=earlierTurn,proto3" json:"earlier_turn,omitempty"`
 	Restartable   bool                   `protobuf:"varint,9,opt,name=restartable,proto3" json:"restartable,omitempty"`
+	Background    bool                   `protobuf:"varint,10,opt,name=background,proto3" json:"background,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -981,6 +982,13 @@ func (x *Start) GetEarlierTurn() []byte {
 func (x *Start) GetRestartable() bool {
 	if x != nil {
 		return x.Restartable
+	}
+	return false
+}
+
+func (x *Start) GetBackground() bool {
+	if x != nil {
+		return x.Background
 	}
 	return false
 }
@@ -2533,7 +2541,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1d\n" +
 	"\n" +
-	"attempt_id\x18\x02 \x01(\tR\tattemptId\"\xbd\x02\n" +
+	"attempt_id\x18\x02 \x01(\tR\tattemptId\"\xdd\x02\n" +
 	"\x05Start\x12!\n" +
 	"\fmodel_sha256\x18\x01 \x01(\tR\vmodelSha256\x123\n" +
 	"\bmessages\x18\x02 \x03(\v2\x17.tessera.v1.ChatMessageR\bmessages\x12\x1d\n" +
@@ -2545,7 +2553,11 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x03api\x18\x06 \x01(\x0e2\x0f.tessera.v1.APIR\x03api\x12\x12\n" +
 	"\x04body\x18\a \x01(\fR\x04body\x12!\n" +
 	"\fearlier_turn\x18\b \x01(\fR\vearlierTurn\x12 \n" +
-	"\vrestartable\x18\t \x01(\bR\vrestartable\";\n" +
+	"\vrestartable\x18\t \x01(\bR\vrestartable\x12\x1e\n" +
+	"\n" +
+	"background\x18\n" +
+	" \x01(\bR\n" +
+	"background\";\n" +
 	"\vChatMessage\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x18\n" +
 	"\acontent\x18\x02 \x01(\tR\acontent\"j\n" +

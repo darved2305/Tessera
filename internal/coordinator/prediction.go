@@ -11,14 +11,15 @@ import (
 )
 
 type shape struct {
-	digest    string
-	prefixes  []prefix.Boundary
-	parts     []prefix.Part
-	api       tesserav1.API
-	earlier   *turn
-	maxTokens int
-	began     time.Time
-	turn      time.Time
+	digest     string
+	prefixes   []prefix.Boundary
+	parts      []prefix.Part
+	api        tesserav1.API
+	earlier    *turn
+	maxTokens  int
+	background bool
+	began      time.Time
+	turn       time.Time
 }
 
 type modelStatistics struct {
@@ -27,7 +28,7 @@ type modelStatistics struct {
 }
 
 func shapeOf(digest string, request Request) shape {
-	s := shape{digest: digest, maxTokens: int(request.MaxTokens), api: request.API}
+	s := shape{digest: digest, maxTokens: int(request.MaxTokens), api: request.API, background: request.Background}
 	if request.API == tesserav1.API_API_COUNT_TOKENS {
 		return s
 	}
@@ -101,7 +102,9 @@ func (m *membership) estimate(now time.Time, current *member, s shape) scheduler
 	forgotten := 0.0
 	if victim, lostBytes := current.slotFor(s); lostBytes > 0 {
 		held := current.held[victim]
-		forgotten = float64(lostBytes) * m.tokensPerByte(s.digest) * m.returns.chance(now.Sub(held.usedAt))
+		if !held.background {
+			forgotten = float64(lostBytes) * m.tokensPerByte(s.digest) * m.returns.chance(now.Sub(held.usedAt))
+		}
 	}
 	return scheduler.Work{
 		ForgottenTokens:  forgotten,
@@ -161,18 +164,21 @@ func (m *membership) learn(current *attempt, finished *tesserav1.Finished) {
 func (m *member) remaining(now time.Time) []time.Duration {
 	var remaining []time.Duration
 	for _, current := range m.attempts {
-		speed, known := m.profile.At(len(m.attempts))
-		if current.ended || !known {
-			remaining = append(remaining, time.Millisecond)
-			continue
-		}
-		generated := int(current.generated.Load())
-		left := float64(max(current.work.OutputTokens-generated, 1)) / speed.GenerationPerSecond
-		if generated == 0 {
-			prefill := float64(current.work.PromptTokens) / speed.PromptPerSecond
-			left += max(prefill-now.Sub(current.started).Seconds(), 0)
-		}
-		remaining = append(remaining, time.Duration(left*float64(time.Second)))
+		remaining = append(remaining, m.left(now, current))
 	}
 	return remaining
+}
+
+func (m *member) left(now time.Time, current *attempt) time.Duration {
+	speed, known := m.profile.At(len(m.attempts))
+	if current.ended || !known {
+		return time.Millisecond
+	}
+	generated := int(current.generated.Load())
+	left := float64(max(current.work.OutputTokens-generated, 1)) / speed.GenerationPerSecond
+	if generated == 0 {
+		prefill := float64(current.work.PromptTokens) / speed.PromptPerSecond
+		left += max(prefill-now.Sub(current.started).Seconds(), 0)
+	}
+	return time.Duration(left * float64(time.Second))
 }

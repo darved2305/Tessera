@@ -51,6 +51,7 @@ type Request struct {
 	API         tesserav1.API
 	Body        map[string]any
 	EncodedBody []byte
+	Background  bool
 }
 
 type Answer struct {
@@ -93,6 +94,7 @@ type waiter struct {
 	failures map[sessionID]time.Time
 	patience time.Time
 	assigned chan *attempt
+	giveUp   time.Time
 }
 
 func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) (Answer, error) {
@@ -202,7 +204,15 @@ func (c *Coordinator) reserve(ctx context.Context, wanted shape, failures map[se
 		c.mu.Unlock()
 		return nil, ErrQueueFull
 	}
-	place, _ := slices.BinarySearchFunc(c.waiting, w, func(a, b *waiter) int { return cmp.Or(a.shape.turn.Compare(b.shape.turn), -1) })
+	place, _ := slices.BinarySearchFunc(c.waiting, w, func(a, b *waiter) int {
+		if a.shape.background != b.shape.background {
+			if b.shape.background {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(a.shape.turn.Compare(b.shape.turn), -1)
+	})
 	c.waiting = slices.Insert(c.waiting, place, w)
 	c.assign()
 	c.mu.Unlock()
@@ -251,7 +261,7 @@ func (c *Coordinator) assign() {
 
 func (c *Coordinator) forward(ctx context.Context, current *attempt, request Request, emit func(*tesserav1.Output) error) (Answer, error) {
 	defer c.finishAttempt(current, errCallerDone)
-	start := &tesserav1.Start{Messages: request.Messages, MaxTokens: request.MaxTokens, Temperature: request.Temperature, Api: request.API, Body: request.EncodedBody, Restartable: !request.Stream}
+	start := &tesserav1.Start{Messages: request.Messages, MaxTokens: request.MaxTokens, Temperature: request.Temperature, Api: request.API, Body: request.EncodedBody, Restartable: !request.Stream, Background: request.Background}
 	if earlier := current.shape.earlier; earlier != nil {
 		start.EarlierTurn = earlier.key[:]
 	}
@@ -536,7 +546,7 @@ func (m *membership) candidates(now time.Time) candidates {
 func (m *membership) offer(now time.Time, policy scheduler.Policy, available candidates, w *waiter) *attempt {
 	work := func(worker *scheduler.Worker) (scheduler.Work, bool) {
 		current := available.members[worker]
-		if !current.active() || !current.serves(w.shape.digest) || !m.approvals.allows(w.shape.digest) || current.failedSinceHeartbeat(w.failures) {
+		if !current.active() || !current.serves(w.shape.digest) || !m.approvals.allows(w.shape.digest) || current.failedSinceHeartbeat(w.failures) || m.holds(now, current, w.shape) {
 			return scheduler.Work{}, false
 		}
 		return m.estimate(now, current, w.shape), true
@@ -563,6 +573,9 @@ func (m *membership) offer(now time.Time, policy scheduler.Policy, available can
 	}
 	chosen := available.members[choice.Worker]
 	estimate := m.estimate(now, chosen, w.shape)
+	if m.waitsForBackground(now, chosen, w, estimate) {
+		return nil
+	}
 	choice.Commit()
 	choice.Worker.LastAssigned = now
 	chosen.lastAssigned = now

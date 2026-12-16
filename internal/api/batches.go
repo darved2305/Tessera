@@ -60,6 +60,7 @@ func (a *API) Execute(ctx context.Context, path string, body []byte) *batch.Resp
 	if handle == nil || err != nil {
 		writeError(recorded, toAPIError(invalid("requests to %q cannot be saved", path)))
 	} else {
+		request.Header.Set(batch.PriorityHeader, batch.Background)
 		handle(recorded, request)
 	}
 	return batch.NewResponse(recorded.status, recorded.header, recorded.body.Bytes())

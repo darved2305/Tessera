@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -144,7 +145,14 @@ func readResponseEvents(stream io.Reader, started time.Time) (respondedAnswer, e
 	}
 }
 
-func printCodex(w io.Writer, api string, model servedModel) error {
+func printCodex(w io.Writer, api string, model servedModel, catalog string) error {
+	if catalog != "" {
+		absolute, err := filepath.Abs(catalog)
+		if err != nil {
+			return err
+		}
+		catalog = fmt.Sprintf("model_catalog_json = %q\n", absolute)
+	}
 	_, err := fmt.Fprintf(w, `
 Add this to ~/.codex/config.toml and set TESSERA_API_KEY to the API key:
 
@@ -152,13 +160,13 @@ model = %q
 model_provider = "tessera"
 model_context_window = %d
 model_auto_compact_token_limit = %d
-
+%s
 [model_providers.tessera]
 name = "Tessera"
 base_url = %q
 env_key = "TESSERA_API_KEY"
 wire_api = "responses"
-`, model.ID, model.Context, model.Context*9/10, api+"/v1")
+`, model.ID, model.Context, model.Context*9/10, catalog, api+"/v1")
 	return err
 }
 

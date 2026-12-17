@@ -78,11 +78,14 @@ func checkClient(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	timeout := flags.Duration("timeout", 2*time.Minute, "longest wait for each answer")
 	openCode := flags.Bool("opencode", false, "print settings for OpenCode when everything passes")
 	codex := flags.Bool("codex", false, "also test the Responses API that Codex uses and print its settings when everything passes")
+	catalog := flags.String("codex-catalog", "", "also write a Codex model catalog to this `file`, so Codex offers the model its edit tool")
+	codexBinary := flags.String("codex-binary", "codex", "Codex `executable` used to write the catalog")
 	flags.StringVar(&cfg.Batch.API, "api", cfg.Batch.API, "coordinator API `URL`")
 	flags.StringVar(&cfg.Batch.APIKeyFile, "api-key-file", cfg.Batch.APIKeyFile, "API key `file`, the coordinator's own by default")
 	if err := parseFlags(flags, &cfg, args); err != nil {
 		return err
 	}
+	*codex = *codex || *catalog != ""
 	if *codex && !flagSet(flags, "context") {
 		*wanted = codexWanted
 	}
@@ -102,6 +105,9 @@ func checkClient(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	if err == nil && *codex && c.failed == 0 {
 		err = c.runCodex(ctx, chosen)
 	}
+	if err == nil && *catalog != "" && c.failed == 0 {
+		err = c.writeCodexCatalog(ctx, *codexBinary, *catalog, chosen)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -118,7 +124,7 @@ func checkClient(ctx context.Context, args []string, stdout, stderr io.Writer) e
 		}
 	}
 	if *codex {
-		return printCodex(stdout, c.api, chosen)
+		return printCodex(stdout, c.api, chosen, *catalog)
 	}
 	return nil
 }

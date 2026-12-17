@@ -186,6 +186,7 @@ func TestCheckCodexUsesTheResponsesAPI(t *testing.T) {
 		responses func(input []json.RawMessage) (int, string)
 		want      []string
 		fails     bool
+		catalog   bool
 	}{
 		"everything works": {
 			responses: func(input []json.RawMessage) (int, string) {
@@ -220,6 +221,15 @@ func TestCheckCodexUsesTheResponsesAPI(t *testing.T) {
 				return 200, sse(`{"type":"response.failed","response":{"status":"failed","error":{"message":"the answer was interrupted after it started"}}}`)
 			},
 			want: []string{"the first Responses request: the answer was interrupted"}, fails: true,
+		},
+		"a catalog for Codex": {
+			responses: func(input []json.RawMessage) (int, string) {
+				if len(input) == 1 {
+					return 200, sse(call, completed)
+				}
+				return 200, sse(`{"type":"response.output_text.delta","delta":"It is `+word.FindStringSubmatch(string(input[len(input)-1]))[1]+`"}`, completed)
+			},
+			catalog: true, want: []string{"offers its apply_patch edit tool", "model_catalog_json = "},
 		},
 		"a context too small for Codex": {
 			models: strings.Replace(listed, "32768", "16384", 1), want: []string{"the tool needs 24576"}, fails: true,
@@ -259,7 +269,12 @@ func TestCheckCodexUsesTheResponsesAPI(t *testing.T) {
 				t.Fatal(err)
 			}
 			var stdout, stderr bytes.Buffer
-			code := execute(t.Context(), []string{"check", "--codex", "--api", server.URL, "--api-key-file", key}, &stdout, &stderr)
+			args := []string{"check", "--codex", "--api", server.URL, "--api-key-file", key}
+			if test.catalog {
+				args = append(args[:1:1], args[2:]...)
+				args = append(args, "--codex-catalog", filepath.Join(t.TempDir(), "catalog.json"), "--codex-binary", writeFakeCodex(t))
+			}
+			code := execute(t.Context(), args, &stdout, &stderr)
 			if (code != 0) != test.fails {
 				t.Fatalf("exit %d: %s%s", code, &stdout, &stderr)
 			}

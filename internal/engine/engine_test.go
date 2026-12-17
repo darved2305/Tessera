@@ -178,3 +178,16 @@ func TestLogTailIsBounded(t *testing.T) {
 		}
 	}
 }
+
+func TestRestSlotsAreStartedAsEngineSlots(t *testing.T) {
+	cfg := fakeConfig(fakeModel(t, "normal"))
+	cfg.Slots, cfg.RestSlots = 2, 3
+	e, err := Start(t.Context(), cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Stop()
+	if e.Properties().Slots != 5 {
+		t.Fatalf("the engine has %d slots, want 2 work slots and 3 rest slots", e.Properties().Slots)
+	}
+}

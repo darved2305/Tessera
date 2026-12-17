@@ -24,6 +24,7 @@ func joinCluster(ctx context.Context, args []string, _, stderr io.Writer) error 
 	flags.StringVar(&cfg.Join.TokenFile, "token-file", cfg.Join.TokenFile, "worker token `file` from the coordinator")
 	flags.StringVar(&cfg.Join.WorkerID, "id", cfg.Join.WorkerID, "worker `identity`, generated and saved when empty")
 	flags.StringVar(&cfg.Join.StateDirectory, "state-dir", cfg.Join.StateDirectory, "`directory` for the saved identity")
+	flags.IntVar(&cfg.Engine.RestSlots, "rest-slots", cfg.Engine.RestSlots, "extra slots kept for conversations, batch work runs on at most --slots at once")
 	flags.BoolVar(&cfg.Memory.Enabled, "save-conversations", cfg.Memory.Enabled, "keep recent conversations on disk so they resume quickly")
 	flags.IntVar(&cfg.Memory.LimitMB, "save-limit-mb", cfg.Memory.LimitMB, "most disk space used by saved conversations")
 	flags.StringVar(&cfg.Join.Until, "until", cfg.Join.Until, "give the machine back at this `time`: 18:00, 90m or an RFC 3339 time")

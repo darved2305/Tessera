@@ -920,3 +920,21 @@ func movedByCoordinator(outcomes map[string][]map[string]any) int {
 	}
 	return moved
 }
+
+func TestWorkerReportsRestSlots(t *testing.T) {
+	coordinator, address := startCoordinator(t, "127.0.0.1:0")
+	worker := startProcess(t, nil, "join", "--simulate", "--slots", "2", "--rest-slots", "1", "--coordinator", address,
+		"--token-file", workerToken(t, address, "desk"), "--id", "desk")
+	got := awaitWorker(t, address, "desk", "available", func(worker *tesserav1.Worker) bool { return worker != nil && worker.Available })
+	if got.Status.TotalSlots != 3 || got.Status.RestSlots != 1 {
+		t.Fatalf("the worker reported %d slots with %d rest slots, want 3 and 1", got.Status.TotalSlots, got.Status.RestSlots)
+	}
+	output, err := tesseraCommand(t, "status", "--coordinator", address, "--token-file", stateOf(address)+"/admin.token").CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "3 of 3 free, 1 kept for conversations") {
+		t.Fatalf("status said %s (%v)", output, err)
+	}
+	worker.signal(t, syscall.SIGTERM)
+	worker.expectExit(t, 0)
+	coordinator.signal(t, syscall.SIGTERM)
+	coordinator.expectExit(t, 0)
+}

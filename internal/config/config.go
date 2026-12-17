@@ -147,6 +147,7 @@ type Engine struct {
 	ModelSHA256       string `json:"model_sha256"`
 	ContextPerSlot    int    `json:"context_per_slot"`
 	Slots             int    `json:"slots"`
+	RestSlots         int    `json:"rest_slots"`
 	GPULayers         string `json:"gpu_layers"`
 	StartupTimeoutMS  int    `json:"startup_timeout_ms"`
 	StopTimeoutMS     int    `json:"stop_timeout_ms"`
@@ -156,6 +157,8 @@ type Engine struct {
 	SlotDirectory     string `json:"-"`
 	MaxFailedProbes   int    `json:"max_failed_probes"`
 }
+
+func (e Engine) EngineSlots() int { return e.Slots + e.RestSlots }
 
 func Default() Config {
 	return Config{
@@ -313,6 +316,9 @@ func (e Engine) Validate() error {
 	}
 	if e.Slots < 1 || e.Slots > 64 {
 		return fmt.Errorf("engine slots %d is outside 1 to 64", e.Slots)
+	}
+	if e.RestSlots < 0 || e.Slots+e.RestSlots > 64 {
+		return fmt.Errorf("engine rest_slots %d must be at least 0 and leave slots and rest_slots at most 64 together", e.RestSlots)
 	}
 	return positive(map[string]int{
 		"engine startup_timeout_ms":  e.StartupTimeoutMS,

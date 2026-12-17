@@ -388,3 +388,96 @@ func TestConversationWaitsForABackgroundItemInsteadOfPushingAnotherOut(t *testin
 		t.Fatal("it waits for good for an item that does not end")
 	}
 }
+
+func withRestSlots(m *membership, rest uint32) *membership {
+	for _, current := range m.members {
+		current.status.RestSlots = rest
+	}
+	return m
+}
+
+func TestRestSlotsKeepBackgroundWorkToTheOthers(t *testing.T) {
+	m := withRestSlots(fleet(t, 3, "a"), 1)
+	m.maxHold = time.Minute
+	first := m.place(start, inBackground(talk("item 1")))
+	second := m.place(start, inBackground(talk("item 2")))
+	if first == nil || second == nil {
+		t.Fatal("background work did not use the two work slots")
+	}
+	if got := m.place(start, inBackground(talk("item 3"))); got != nil {
+		t.Fatal("background work took the slot kept for conversations")
+	}
+	conversation := m.place(start, talk(strings.Repeat("x", 9000)))
+	if conversation == nil {
+		t.Fatal("a conversation waited although its slot was free")
+	}
+	m.complete(start.Add(time.Second), conversation)
+	m.complete(start.Add(time.Second), first)
+	next := m.place(start.Add(2*time.Second), inBackground(talk("item 3")))
+	if next == nil {
+		t.Fatal("background work waited for a resting conversation although a work slot was free")
+	}
+	if _, known := m.members["a"].remembered[talk(strings.Repeat("x", 9000)).prefixes[0].Key]; !known {
+		t.Fatal("the resting conversation was pushed out")
+	}
+}
+
+func TestConversationsBeyondRestSlotsCountAgainstBackgroundWork(t *testing.T) {
+	m := withRestSlots(fleet(t, 4, "a"), 1)
+	for i := range 2 {
+		if m.place(start, talk(fmt.Sprint("conversation ", i))) == nil {
+			t.Fatalf("conversation %d did not start", i)
+		}
+	}
+	if m.members["a"].workInUse() != 1 {
+		t.Fatalf("two conversations with one rest slot use %d work slots, want 1", m.members["a"].workInUse())
+	}
+	if m.place(start, inBackground(talk("item 1"))) == nil || m.place(start, inBackground(talk("item 2"))) == nil {
+		t.Fatal("background work did not get the two free work slots")
+	}
+	if got := m.place(start, inBackground(talk("item 3"))); got != nil {
+		t.Fatal("background work ran past the work slots")
+	}
+}
+
+func TestWithoutRestSlotsBackgroundWorkUsesEverySlot(t *testing.T) {
+	m := fleet(t, 2, "a")
+	if m.place(start, inBackground(talk("item 1"))) == nil || m.place(start, inBackground(talk("item 2"))) == nil {
+		t.Fatal("an older worker without rest slots lost a slot to background work")
+	}
+}
+
+func TestLoadCountsOnlyWorkSlots(t *testing.T) {
+	s := serve(t)
+	defer s.stop()
+	c := s.coordinator
+	members := withRestSlots(fleet(t, 4, "a"), 2)
+	members.place(start, talk("a conversation"))
+	members.place(start, inBackground(talk("item")))
+	c.mu.Lock()
+	c.members = members
+	c.mu.Unlock()
+	if slots, wanted := c.Load(); slots != 2 || wanted != 1 {
+		t.Fatalf("got %d slots and %d wanted, want 2 and 1", slots, wanted)
+	}
+	c.mu.Lock()
+	members.place(start, talk("another conversation"))
+	members.place(start, talk("a third conversation"))
+	c.mu.Unlock()
+	if slots, wanted := c.Load(); slots != 2 || wanted != 2 {
+		t.Fatalf("got %d slots and %d wanted with a conversation past the rest slots, want 2 and 2", slots, wanted)
+	}
+}
+
+func TestRestSlotsMustLeaveAWorkSlot(t *testing.T) {
+	for _, test := range []struct {
+		total, rest uint32
+		valid       bool
+	}{{4, 0, true}, {4, 3, true}, {4, 4, false}, {0, 1, false}, {0, 0, true}} {
+		status := ready(test.total)
+		status.RestSlots = test.rest
+		if err := validateStatus(status); (err == nil) != test.valid {
+			t.Errorf("%d slots with %d rest slots: got %v", test.total, test.rest, err)
+		}
+	}
+}

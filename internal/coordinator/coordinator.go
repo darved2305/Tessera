@@ -206,8 +206,8 @@ func (c *Coordinator) Load() (slots, wanted int) {
 	now := time.Now()
 	for _, current := range c.members.members {
 		if current.ready() && c.members.responsive(now, current) {
-			slots += int(current.status.GetTotalSlots())
-			wanted += len(current.attempts)
+			slots += current.workSlots()
+			wanted += current.workInUse()
 		}
 	}
 	return slots, wanted + len(c.waiting)

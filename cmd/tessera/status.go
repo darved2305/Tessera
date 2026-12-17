@@ -163,6 +163,8 @@ func describeSlots(worker *tesserav1.Worker) string {
 		return "paused"
 	case status.GetTotalSlots() == 0:
 		return "0"
+	case status.GetRestSlots() > 0:
+		return fmt.Sprintf("%d of %d free, %d kept for conversations", max(int(status.TotalSlots)-int(worker.ReservedSlots), 0), status.TotalSlots, status.RestSlots)
 	default:
 		return fmt.Sprintf("%d of %d free", max(int(status.TotalSlots)-int(worker.ReservedSlots), 0), status.TotalSlots)
 	}

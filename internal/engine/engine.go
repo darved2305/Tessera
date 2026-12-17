@@ -199,9 +199,9 @@ func (e *Engine) waitUntilReady(ctx context.Context, cfg config.Engine) error {
 	if properties.ModelPath != cfg.Model {
 		return fmt.Errorf("port answered with a different model %q", properties.ModelPath)
 	}
-	if properties.Slots != cfg.Slots || properties.ContextPerSlot < cfg.ContextPerSlot {
+	if properties.Slots != cfg.EngineSlots() || properties.ContextPerSlot < cfg.ContextPerSlot {
 		return fmt.Errorf("engine allocated %d slots of %d tokens, requested %d slots of %d",
-			properties.Slots, properties.ContextPerSlot, cfg.Slots, cfg.ContextPerSlot)
+			properties.Slots, properties.ContextPerSlot, cfg.EngineSlots(), cfg.ContextPerSlot)
 	}
 	e.properties = properties
 	return nil
@@ -212,7 +212,7 @@ func serverArguments(cfg config.Engine, port int) []string {
 		"--model", cfg.Model,
 		"--host", "127.0.0.1",
 		"--port", strconv.Itoa(port),
-		"--parallel", strconv.Itoa(cfg.Slots),
+		"--parallel", strconv.Itoa(cfg.EngineSlots()),
 		"--gpu-layers", cfg.GPULayers,
 		"--fit", "off",
 		"--kv-unified",

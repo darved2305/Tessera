@@ -126,6 +126,20 @@ func (m *member) available() bool {
 		int(m.status.GetTotalSlots()) > len(m.attempts)
 }
 
+func (m *member) workSlots() int {
+	return int(m.status.GetTotalSlots()) - int(m.status.GetRestSlots())
+}
+
+func (m *member) workInUse() int {
+	background := 0
+	for _, running := range m.attempts {
+		if running.shape.background {
+			background++
+		}
+	}
+	return background + max(len(m.attempts)-background-int(m.status.GetRestSlots()), 0)
+}
+
 func (m *membership) register(now time.Time, request registration, session sessionID, sequence uint64, offers chan attemptID, fence context.CancelCauseFunc) error {
 	existing := m.members[request.worker]
 	if existing != nil {

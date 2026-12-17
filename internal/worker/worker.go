@@ -111,10 +111,11 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		}
 		model.TokensPerByte = measured.TokensPerByte
 		work.trust(measured.Speeds, cfg.Calibration.LearningWindow)
-		work.use(cfg.Simulation, model.Sha256, cfg.Engine.Slots)
+		work.use(cfg.Simulation, model.Sha256, cfg.Engine.EngineSlots())
 		board.update(func(status *tesserav1.WorkerStatus) {
 			status.Health = tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY
-			status.TotalSlots = uint32(cfg.Engine.Slots)
+			status.TotalSlots = uint32(cfg.Engine.EngineSlots())
+			status.RestSlots = uint32(cfg.Engine.RestSlots)
 			status.Models = []*tesserav1.Model{model}
 			status.Speeds = measured.Speeds
 		})

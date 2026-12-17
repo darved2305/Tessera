@@ -1802,6 +1802,7 @@ type WorkerStatus struct {
 	SavesConversations   bool                   `protobuf:"varint,10,opt,name=saves_conversations,json=savesConversations,proto3" json:"saves_conversations,omitempty"`
 	Paused               bool                   `protobuf:"varint,11,opt,name=paused,proto3" json:"paused,omitempty"`
 	Apis                 []API                  `protobuf:"varint,12,rep,packed,name=apis,proto3,enum=tessera.v1.API" json:"apis,omitempty"`
+	RestSlots            uint32                 `protobuf:"varint,13,opt,name=rest_slots,json=restSlots,proto3" json:"rest_slots,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1918,6 +1919,13 @@ func (x *WorkerStatus) GetApis() []API {
 		return x.Apis
 	}
 	return nil
+}
+
+func (x *WorkerStatus) GetRestSlots() uint32 {
+	if x != nil {
+		return x.RestSlots
+	}
+	return 0
 }
 
 type Speed struct {
@@ -2631,7 +2639,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\aRuntime\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x18\n" +
-	"\abackend\x18\x03 \x01(\tR\abackend\"\xb5\x04\n" +
+	"\abackend\x18\x03 \x01(\tR\abackend\"\xd4\x04\n" +
 	"\fWorkerStatus\x121\n" +
 	"\x06health\x18\x01 \x01(\x0e2\x19.tessera.v1.RuntimeHealthR\x06health\x12#\n" +
 	"\rhealth_detail\x18\x02 \x01(\tR\fhealthDetail\x12)\n" +
@@ -2648,7 +2656,9 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\x13saves_conversations\x18\n" +
 	" \x01(\bR\x12savesConversations\x12\x16\n" +
 	"\x06paused\x18\v \x01(\bR\x06paused\x12#\n" +
-	"\x04apis\x18\f \x03(\x0e2\x0f.tessera.v1.APIR\x04apisB\r\n" +
+	"\x04apis\x18\f \x03(\x0e2\x0f.tessera.v1.APIR\x04apis\x12\x1d\n" +
+	"\n" +
+	"rest_slots\x18\r \x01(\rR\trestSlotsB\r\n" +
 	"\v_busy_slotsB\x19\n" +
 	"\x17_available_memory_bytesB\x0f\n" +
 	"\r_leaves_in_ms\"\xa3\x01\n" +

@@ -66,7 +66,7 @@ func superviseRuntime(ctx context.Context, lending *lender, cfg config.Engine, m
 			status.Health = tesserav1.RuntimeHealth_RUNTIME_HEALTH_FAILED
 			status.HealthDetail = shortDetail(err)
 			status.BusySlots = nil
-			status.TotalSlots = 0
+			status.TotalSlots, status.RestSlots = 0, 0
 			status.Models = nil
 			status.Speeds = nil
 			status.Apis = nil
@@ -85,7 +85,7 @@ func monitorEngine(ctx context.Context, lending Lending, e *engine.Engine, cfg c
 	loaded.Quantization = properties.Quantization
 	loaded.ContextPerSlot = uint32(properties.ContextPerSlot)
 	storage.Identity = fmt.Sprintf("%s %s %d", loaded.Sha256, properties.Build, properties.ContextPerSlot)
-	measured, err := calibration.run(ctx, e.Client(), storage.Identity+" on "+cfg.GPULayers+" layers", properties.Slots)
+	measured, err := calibration.run(ctx, e.Client(), storage.Identity+" on "+cfg.GPULayers+" layers", cfg.Slots)
 	if err != nil {
 		if returning(ctx) {
 			e.Kill()
@@ -139,6 +139,7 @@ func monitorEngine(ctx context.Context, lending Lending, e *engine.Engine, cfg c
 		status.Health = tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY
 		status.HealthDetail = ""
 		status.TotalSlots = uint32(properties.Slots)
+		status.RestSlots = uint32(cfg.RestSlots)
 		status.Models = []*tesserav1.Model{loaded}
 		status.Speeds = measured.Speeds
 		status.Apis = apis

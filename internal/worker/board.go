@@ -45,7 +45,7 @@ func (b *statusBoard) snapshot() *tesserav1.WorkerStatus {
 		return b.current
 	}
 	held := proto.CloneOf(b.current)
-	held.Paused, held.TotalSlots, held.BusySlots = true, 0, nil
+	held.Paused, held.TotalSlots, held.RestSlots, held.BusySlots = true, 0, 0, nil
 	return held
 }
 

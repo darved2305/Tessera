@@ -55,6 +55,9 @@ func TestEngineValidate(t *testing.T) {
 		"directory":       {func(e *Engine) { e.Model = filepath.Dir(e.Model) }, "not a regular file"},
 		"short digest":    {func(e *Engine) { e.ModelSHA256 = "abcd" }, "model_sha256"},
 		"no slots":        {func(e *Engine) { e.Slots = 0 }, "slots"},
+		"rest slots":      {func(e *Engine) { e.Slots, e.RestSlots = 4, 2 }, ""},
+		"negative rest":   {func(e *Engine) { e.RestSlots = -1 }, "rest_slots"},
+		"too many slots":  {func(e *Engine) { e.Slots, e.RestSlots = 60, 5 }, "rest_slots"},
 		"small context":   {func(e *Engine) { e.ContextPerSlot = 1 }, "context_per_slot"},
 		"no stop timeout": {func(e *Engine) { e.StopTimeoutMS = 0 }, "stop_timeout_ms"},
 	} {

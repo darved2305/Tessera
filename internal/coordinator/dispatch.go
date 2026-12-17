@@ -553,7 +553,8 @@ func (m *membership) candidates(now time.Time) candidates {
 func (m *membership) offer(now time.Time, policy scheduler.Policy, available candidates, w *waiter) *attempt {
 	work := func(worker *scheduler.Worker) (scheduler.Work, bool) {
 		current := available.members[worker]
-		if !current.active() || !current.serves(w.shape.digest) || !current.answers(w.shape.api) || !m.approvals.allows(w.shape.digest) || current.failedSinceHeartbeat(w.failures) || m.holds(now, current, w.shape) {
+		if !current.active() || !current.serves(w.shape.digest) || !current.answers(w.shape.api) || !m.approvals.allows(w.shape.digest) || current.failedSinceHeartbeat(w.failures) || m.holds(now, current, w.shape) ||
+			w.shape.background && current.workInUse() >= current.workSlots() {
 			return scheduler.Work{}, false
 		}
 		return m.estimate(now, current, w.shape), true

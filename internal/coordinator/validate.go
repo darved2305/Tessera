@@ -53,6 +53,8 @@ func validateStatus(reported *tesserav1.WorkerStatus) error {
 		return status.Errorf(codes.InvalidArgument, "a worker can report at most %d models", maxModels)
 	case reported.TotalSlots > maxSlots:
 		return status.Errorf(codes.InvalidArgument, "a worker can report at most %d slots", maxSlots)
+	case reported.RestSlots > 0 && reported.RestSlots >= reported.TotalSlots:
+		return status.Error(codes.InvalidArgument, "rest slots must leave at least one other slot")
 	case reported.GetBusySlots() > reported.TotalSlots:
 		return status.Error(codes.InvalidArgument, "busy slots exceed total slots")
 	case len(reported.HealthDetail) > maxDetailLength:

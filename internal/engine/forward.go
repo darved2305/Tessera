@@ -2,8 +2,10 @@ package engine
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -16,7 +18,10 @@ const (
 	ChatPath        = "/v1/chat/completions"
 	MessagesPath    = "/v1/messages"
 	CountTokensPath = "/v1/messages/count_tokens"
+	ResponsesPath   = "/v1/responses"
 )
+
+var responseEnds = map[string]bool{"response.completed": true, "response.incomplete": true, "response.failed": true}
 
 type ForwardRequest struct {
 	Path string
@@ -43,18 +48,32 @@ type forwardedEvent struct {
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Delta struct {
-		StopReason string `json:"stop_reason"`
-	} `json:"delta"`
+	Delta        json.RawMessage `json:"delta"`
 	ContentBlock struct {
 		Type string `json:"type"`
 	} `json:"content_block"`
 	StopReason string `json:"stop_reason"`
+	Item       struct {
+		Type string `json:"type"`
+	} `json:"item"`
+	Response struct {
+		Status string `json:"status"`
+		Error  *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	} `json:"response"`
 }
 
 func (e forwardedEvent) visible() bool {
-	if e.Type == "content_block_delta" || e.Type == "content_block_start" && e.ContentBlock.Type == "tool_use" {
+	switch e.Type {
+	case "content_block_delta", "response.output_text.delta", "response.reasoning_text.delta",
+		"response.reasoning_summary_text.delta", "response.function_call_arguments.delta":
 		return true
+	case "content_block_start":
+		return e.ContentBlock.Type == "tool_use"
+	case "response.output_item.added":
+		return e.Item.Type == "function_call"
 	}
 	for _, choice := range e.Choices {
 		if choice.Delta.Content != "" || choice.Delta.Reasoning != "" || len(choice.Delta.ToolCalls) > 0 {
@@ -65,8 +84,14 @@ func (e forwardedEvent) visible() bool {
 }
 
 func (e forwardedEvent) finish() string {
-	if e.Delta.StopReason != "" {
-		return e.Delta.StopReason
+	var delta struct {
+		StopReason string `json:"stop_reason"`
+	}
+	if bytes.HasPrefix(e.Delta, []byte("{")) && json.Unmarshal(e.Delta, &delta) == nil && delta.StopReason != "" {
+		return delta.StopReason
+	}
+	if responseEnds[e.Type] {
+		return e.Response.Status
 	}
 	for _, choice := range e.Choices {
 		if choice.FinishReason != "" {
@@ -74,6 +99,20 @@ func (e forwardedEvent) finish() string {
 		}
 	}
 	return e.StopReason
+}
+
+func (c *Client) Answers(ctx context.Context, path string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	response, err := c.send(ctx, http.MethodPost, path, map[string]any{})
+	if err == nil {
+		response.Body.Close()
+		return true, nil
+	}
+	if refused, ok := errors.AsType[*StatusError](err); ok {
+		return refused.Status != http.StatusNotFound && refused.Status != http.StatusMethodNotAllowed, nil
+	}
+	return false, fmt.Errorf("check engine route %s: %w", path, err)
 }
 
 func (c *Client) Forward(ctx context.Context, request ForwardRequest, emit func(ForwardEvent) error) (Result, error) {
@@ -131,6 +170,9 @@ func forwardStream(body io.Reader, started time.Time, result *Result, emit func(
 		if err != nil {
 			return err
 		}
+		if current.Type == "response.failed" {
+			return responseFailure(current)
+		}
 		event := ForwardEvent{Data: []byte(text), Visible: current.visible()}
 		if event.Visible && result.FirstVisibleText == nil {
 			elapsed := time.Since(started)
@@ -139,7 +181,7 @@ func forwardStream(body io.Reader, started time.Time, result *Result, emit func(
 		if err := emit(event); err != nil {
 			return fmt.Errorf("deliver output: %w", err)
 		}
-		if current.Type == "message_stop" {
+		if current.Type == "message_stop" || responseEnds[current.Type] {
 			io.Copy(io.Discard, io.LimitReader(body, maxEventBytes))
 			return nil
 		}
@@ -148,6 +190,14 @@ func forwardStream(body io.Reader, started time.Time, result *Result, emit func(
 		return fmt.Errorf("%w: %w", ErrIncompleteStream, err)
 	}
 	return ErrIncompleteStream
+}
+
+func responseFailure(current forwardedEvent) error {
+	message := "the engine could not finish the response"
+	if current.Response.Error != nil && current.Response.Error.Message != "" {
+		message = current.Response.Error.Message
+	}
+	return &StatusError{Status: http.StatusBadGateway, Message: message}
 }
 
 func (r *Result) note(data []byte) (forwardedEvent, error) {

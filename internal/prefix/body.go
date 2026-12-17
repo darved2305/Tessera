@@ -10,9 +10,11 @@ import (
 )
 
 const (
-	cacheMarker  = "cache_control"
-	contentField = "content"
-	maxNesting   = 100
+	instructionsField = "instructions"
+	inputField        = "input"
+	cacheMarker       = "cache_control"
+	contentField      = "content"
+	maxNesting        = 100
 )
 
 func DecodeBody(encoded []byte) (map[string]any, error) {
@@ -67,7 +69,7 @@ func Outline(body map[string]any) ([]Boundary, []Part) {
 	for _, section := range []struct {
 		name  string
 		group Group
-	}{{"tools", Tools}, {"system", System}} {
+	}{{"tools", Tools}, {"system", System}, {instructionsField, System}} {
 		value := simplified(body[section.name])
 		if value == nil {
 			continue
@@ -76,7 +78,7 @@ func Outline(body map[string]any) ([]Boundary, []Part) {
 		if !isList {
 			encoded := encode(value)
 			boundaries = append(boundaries, chain.Add(section.name, encoded))
-			parts = append(parts, NewPart(section.group, 0, "", encoded))
+			parts = append(parts, named(section.name, NewPart(section.group, 0, "", encoded)))
 			continue
 		}
 		encoded := make([]string, len(items))
@@ -86,19 +88,45 @@ func Outline(body map[string]any) ([]Boundary, []Part) {
 			if text, isText := simplified([]any{item}).(string); isText {
 				content = encode(text)
 			}
-			parts = append(parts, NewPart(section.group, i, "", content))
+			parts = append(parts, named(section.name, NewPart(section.group, i, "", content)))
 		}
 		boundaries = append(boundaries, chain.Add(section.name, "["+strings.Join(encoded, ",")+"]"))
 	}
-	messages, _ := body["messages"].([]any)
+	section, messages := turnsOf(body)
 	for i, message := range messages {
 		encoded := encode(message)
-		fields, _ := message.(map[string]any)
-		role, _ := fields["role"].(string)
 		boundaries = append(boundaries, chain.Add("message", encoded))
-		parts = append(parts, NewPart(Messages, i, role, encoded))
+		parts = append(parts, named(section, NewPart(Messages, i, roleOf(message), encoded)))
 	}
 	return boundaries, append(parts, settingParts(body)...)
+}
+
+func turnsOf(body map[string]any) (string, []any) {
+	if messages, isList := body["messages"].([]any); isList || body[inputField] == nil {
+		return "messages", messages
+	}
+	if text, isText := body[inputField].(string); isText {
+		return inputField, []any{map[string]any{"role": "user", "content": text}}
+	}
+	items, _ := body[inputField].([]any)
+	return inputField, items
+}
+
+func roleOf(message any) string {
+	fields, _ := message.(map[string]any)
+	if role, hasRole := fields["role"].(string); hasRole {
+		return role
+	}
+	switch fields["type"] {
+	case "function_call", "reasoning":
+		return "assistant"
+	}
+	return ""
+}
+
+func named(section string, part Part) Part {
+	part.Section = section
+	return part
 }
 
 func encode(value any) string {

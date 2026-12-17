@@ -75,6 +75,7 @@ enum API {
   API_CHAT = 1;
   API_MESSAGES = 2;
   API_COUNT_TOKENS = 3;
+  API_RESPONSES = 4;
 }
 
 message ChatMessage {
@@ -193,6 +194,7 @@ message WorkerStatus {
   optional uint64 leaves_in_ms = 9;
   bool saves_conversations = 10;
   bool paused = 11;
+  repeated API apis = 12;
 }
 
 message Speed {

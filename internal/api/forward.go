@@ -98,7 +98,7 @@ func (a *API) forward(w http.ResponseWriter, r *http.Request, kind tesserav1.API
 }
 
 func (a *API) forwardBody(w http.ResponseWriter, r *http.Request, control *http.ResponseController, kind tesserav1.API, body map[string]any) {
-	request, err := a.forwardRequest(w, kind, body)
+	request, custom, err := a.forwardRequest(w, kind, body)
 	if err == nil {
 		request.Background, err = background(r)
 	}
@@ -112,7 +112,8 @@ func (a *API) forwardBody(w http.ResponseWriter, r *http.Request, control *http.
 		writeForwardError(w, kind, toAPIError(err))
 		return
 	}
-	reply := &forwardReply{w: w, control: control, writeTimeout: a.config.WriteTimeout, kind: kind, model: request.Model}
+	reply := &forwardReply{w: w, control: control, writeTimeout: a.config.WriteTimeout, kind: kind, model: request.Model, limit: int(request.MaxTokens),
+		custom: customCalls{names: custom, items: map[string]bool{}}}
 	answer, err := a.generator.Generate(r.Context(), request, reply.event)
 	if err != nil {
 		reply.fail(toAPIError(err))
@@ -121,7 +122,15 @@ func (a *API) forwardBody(w http.ResponseWriter, r *http.Request, control *http.
 	reply.finish(answer, request.Stream)
 }
 
-func (a *API) forwardRequest(w http.ResponseWriter, kind tesserav1.API, body map[string]any) (coordinator.Request, error) {
+func (a *API) forwardRequest(w http.ResponseWriter, kind tesserav1.API, body map[string]any) (coordinator.Request, map[string]bool, error) {
+	if kind == tesserav1.API_API_RESPONSES {
+		return a.responseRequest(w, body)
+	}
+	request, err := a.otherRequest(w, kind, body)
+	return request, nil, err
+}
+
+func (a *API) otherRequest(w http.ResponseWriter, kind tesserav1.API, body map[string]any) (coordinator.Request, error) {
 	allowed := messageFields
 	if kind == tesserav1.API_API_CHAT {
 		allowed = chatFields
@@ -148,10 +157,37 @@ func (a *API) forwardRequest(w http.ResponseWriter, kind tesserav1.API, body map
 		stream = false
 		body["stream"] = false
 	}
-	limit, err := a.outputLimit(w, body)
+	limit, err := a.outputLimit(w, body, "max_tokens", "max_completion_tokens")
 	if err != nil {
 		return coordinator.Request{}, err
 	}
+	return encodeRequest(model, limit, stream, kind, body)
+}
+
+func (a *API) responseRequest(w http.ResponseWriter, body map[string]any) (coordinator.Request, map[string]bool, error) {
+	model, _ := body["model"].(string)
+	if model == "" {
+		return coordinator.Request{}, nil, invalid("a model is required")
+	}
+	custom, err := adaptResponse(w, body, a.config.MaxMessages)
+	if err != nil {
+		return coordinator.Request{}, nil, err
+	}
+	stream, isBool := body["stream"].(bool)
+	if body["stream"] != nil && !isBool {
+		return coordinator.Request{}, nil, invalid("stream must be true or false")
+	}
+	limit, err := a.outputLimit(w, body, "max_output_tokens")
+	if err != nil {
+		return coordinator.Request{}, nil, err
+	}
+	delete(body, "max_tokens")
+	body["max_output_tokens"] = limit
+	request, err := encodeRequest(model, limit, stream, tesserav1.API_API_RESPONSES, body)
+	return request, custom, err
+}
+
+func encodeRequest(model string, limit int, stream bool, kind tesserav1.API, body map[string]any) (coordinator.Request, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return coordinator.Request{}, invalid("request body: %v", err)
@@ -159,9 +195,9 @@ func (a *API) forwardRequest(w http.ResponseWriter, kind tesserav1.API, body map
 	return coordinator.Request{Model: model, MaxTokens: uint32(limit), Stream: stream, API: kind, Body: body, EncodedBody: encoded}, nil
 }
 
-func (a *API) outputLimit(w http.ResponseWriter, body map[string]any) (int, error) {
+func (a *API) outputLimit(w http.ResponseWriter, body map[string]any, fields ...string) (int, error) {
 	limit := a.config.MaxOutputTokens
-	for _, field := range []string{"max_tokens", "max_completion_tokens"} {
+	for _, field := range fields {
 		value, present := body[field]
 		if !present {
 			continue
@@ -187,6 +223,8 @@ type forwardReply struct {
 	writeTimeout time.Duration
 	kind         tesserav1.API
 	model        string
+	limit        int
+	custom       customCalls
 	started      bool
 }
 
@@ -199,14 +237,14 @@ func (r *forwardReply) event(worker string, attempts int, output *tesserav1.Outp
 		r.w.WriteHeader(http.StatusOK)
 	}
 	kind, data, err := r.clean(output.GetEvent())
-	if err != nil {
+	if err != nil || data == nil {
 		return err
 	}
 	return r.send(kind, data)
 }
 
 func (r *forwardReply) send(kind string, data []byte) error {
-	if r.kind == tesserav1.API_API_MESSAGES {
+	if r.kind == tesserav1.API_API_MESSAGES || r.kind == tesserav1.API_API_RESPONSES {
 		return writeStream(r.w, r.control, r.writeTimeout, "event: "+kind+"\ndata: "+string(data)+"\n\n")
 	}
 	return writeStream(r.w, r.control, r.writeTimeout, "data: "+string(data)+"\n\n")
@@ -222,12 +260,36 @@ func (r *forwardReply) clean(data []byte) (string, []byte, error) {
 	if event["model"] != nil {
 		event["model"] = r.model
 	}
-	if message, ok := event["message"].(map[string]any); ok && message["model"] != nil {
-		message["model"] = r.model
+	for _, field := range []string{"message", "response"} {
+		if inner, ok := event[field].(map[string]any); ok && inner["model"] != nil {
+			inner["model"] = r.model
+		}
 	}
 	kind, _ := event["type"].(string)
+	if r.kind == tesserav1.API_API_RESPONSES {
+		kind = r.markResponseCut(kind, event)
+		if !r.custom.rewrite(kind, event) {
+			return kind, nil, nil
+		}
+	}
 	encoded, err := json.Marshal(event)
 	return kind, encoded, err
+}
+
+func (r *forwardReply) markResponseCut(kind string, event map[string]any) string {
+	if kind == "" && event["object"] == "response" {
+		markCut(event, r.limit)
+		return kind
+	}
+	response, _ := event["response"].(map[string]any)
+	if kind != "response.completed" || response == nil {
+		return kind
+	}
+	if markCut(response, r.limit); response["status"] == "incomplete" {
+		kind = "response.incomplete"
+		event["type"] = kind
+	}
+	return kind
 }
 
 func (r *forwardReply) finish(answer coordinator.Answer, stream bool) {
@@ -254,16 +316,23 @@ func (r *forwardReply) fail(failure apiError) {
 		writeForwardError(r.w, r.kind, failure)
 		return
 	}
-	encoded, err := json.Marshal(forwardError(r.kind, failure))
+	failed, name := forwardError(r.kind, failure), "error"
+	if r.kind == tesserav1.API_API_RESPONSES {
+		failed, name = responseFailure(r.model, failure), "response.failed"
+	}
+	encoded, err := json.Marshal(failed)
 	if err != nil {
 		return
 	}
-	r.send("error", encoded)
+	r.send(name, encoded)
 }
 
 func forwardError(kind tesserav1.API, failure apiError) map[string]any {
 	if kind == tesserav1.API_API_CHAT {
 		return map[string]any{"error": failure}
+	}
+	if kind == tesserav1.API_API_RESPONSES {
+		return map[string]any{"error": map[string]any{"type": failure.Type, "code": responseErrorCode(failure), "message": failure.Message}}
 	}
 	names := map[int]string{
 		http.StatusUnauthorized:          "authentication_error",

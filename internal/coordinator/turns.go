@@ -290,7 +290,7 @@ func compareParts(earlier, parts []prefix.Part) comparison {
 		if same == len(was) && (change.group == prefix.Messages || same == len(is)) {
 			continue
 		}
-		result.fields = append(result.fields, prefix.Part{Group: change.group, Index: same}.Field())
+		result.fields = append(result.fields, prefix.Part{Section: sectionOf(is, was), Group: change.group, Index: same}.Field())
 		if len(result.fields) > 1 {
 			continue
 		}
@@ -325,6 +325,15 @@ func bytesOf(parts []prefix.Part) int {
 		}
 	}
 	return total
+}
+
+func sectionOf(lists ...[]prefix.Part) string {
+	for _, parts := range lists {
+		if len(parts) > 0 {
+			return parts[0].Section
+		}
+	}
+	return ""
 }
 
 func grouped(parts []prefix.Part) map[prefix.Group][]prefix.Part {

@@ -77,10 +77,14 @@ func checkClient(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	wanted := flags.Int("context", openCodeWanted, "context `tokens` the coding tool needs for one request")
 	timeout := flags.Duration("timeout", 2*time.Minute, "longest wait for each answer")
 	openCode := flags.Bool("opencode", false, "print settings for OpenCode when everything passes")
+	codex := flags.Bool("codex", false, "also test the Responses API that Codex uses and print its settings when everything passes")
 	flags.StringVar(&cfg.Batch.API, "api", cfg.Batch.API, "coordinator API `URL`")
 	flags.StringVar(&cfg.Batch.APIKeyFile, "api-key-file", cfg.Batch.APIKeyFile, "API key `file`, the coordinator's own by default")
 	if err := parseFlags(flags, &cfg, args); err != nil {
 		return err
+	}
+	if *codex && !flagSet(flags, "context") {
+		*wanted = codexWanted
 	}
 	if *wanted < 1 || *timeout <= 0 {
 		return errors.New("--context and --timeout must be positive")
@@ -95,6 +99,9 @@ func checkClient(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	}
 	c := &checker{api: strings.TrimSuffix(cfg.Batch.API, "/"), key: key, client: &http.Client{Timeout: *timeout}, out: stdout}
 	chosen, err := c.run(ctx, *model, *wanted)
+	if err == nil && *codex && c.failed == 0 {
+		err = c.runCodex(ctx, chosen)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -106,7 +113,12 @@ func checkClient(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	}
 	fmt.Fprintln(stdout, "\nReady for a coding tool. This says nothing about how well the model codes.")
 	if *openCode {
-		return printOpenCode(stdout, c.api, chosen)
+		if err := printOpenCode(stdout, c.api, chosen); err != nil {
+			return err
+		}
+	}
+	if *codex {
+		return printCodex(stdout, c.api, chosen)
 	}
 	return nil
 }

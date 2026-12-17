@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -331,6 +332,13 @@ type forwarder interface {
 	Forward(ctx context.Context, request engine.ForwardRequest, emit func(engine.ForwardEvent) error) (engine.Result, error)
 }
 
+var enginePaths = map[tesserav1.API]string{
+	tesserav1.API_API_CHAT:         engine.ChatPath,
+	tesserav1.API_API_MESSAGES:     engine.MessagesPath,
+	tesserav1.API_API_COUNT_TOKENS: engine.CountTokensPath,
+	tesserav1.API_API_RESPONSES:    engine.ResponsesPath,
+}
+
 func passThrough(ctx context.Context, runner chatRunner, start *tesserav1.Start, send func(*tesserav1.Output) error) (engine.Result, error) {
 	forward, supported := runner.(forwarder)
 	if !supported {
@@ -340,11 +348,10 @@ func passThrough(ctx context.Context, runner chatRunner, start *tesserav1.Start,
 	if err != nil {
 		return engine.Result{}, &engine.StatusError{Status: http.StatusBadRequest, Message: err.Error()}
 	}
-	path := map[tesserav1.API]string{
-		tesserav1.API_API_CHAT:         engine.ChatPath,
-		tesserav1.API_API_MESSAGES:     engine.MessagesPath,
-		tesserav1.API_API_COUNT_TOKENS: engine.CountTokensPath,
-	}[start.Api]
+	path, known := enginePaths[start.Api]
+	if !known {
+		return engine.Result{}, &engine.StatusError{Status: http.StatusBadRequest, Message: fmt.Sprintf("this worker does not know request kind %d", start.Api)}
+	}
 	return forward.Forward(ctx, engine.ForwardRequest{Path: path, Body: body, Background: start.Background}, func(event engine.ForwardEvent) error {
 		return send(&tesserav1.Output{Event: event.Data, Visible: event.Visible})
 	})

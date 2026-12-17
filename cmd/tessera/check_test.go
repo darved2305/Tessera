@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -161,5 +162,115 @@ func TestCheckRefusesBadAddresses(t *testing.T) {
 	var output bytes.Buffer
 	if code := execute(t.Context(), []string{"check", "--api", "http://127.0.0.1:1"}, &output, &output); code != 1 || !strings.Contains(output.String(), "cannot reach http://127.0.0.1:1") {
 		t.Errorf("exit %d, %s", code, &output)
+	}
+}
+
+func TestCheckCodexUsesTheResponsesAPI(t *testing.T) {
+	const listed = `{"id":"coder.gguf","sha256":"0123456789abcdef","context_length":32768,"max_output_tokens":4096,"workers":1}`
+	sse := func(all ...string) string {
+		var text strings.Builder
+		for _, event := range all {
+			var named struct{ Type string }
+			json.Unmarshal([]byte(event), &named)
+			fmt.Fprintf(&text, "event: %s\ndata: %s\n\n", named.Type, event)
+		}
+		return text.String()
+	}
+	chatCall := fmt.Sprintf("data: %s\n\ndata: [DONE]\n\n", callEvent(0, "c1", "read_file", `{"path":"notes.txt"}`))
+	word := regexp.MustCompile(`The code word is (\w+)`)
+	call := `{"type":"response.output_item.done","item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"read_file","arguments":"{\"path\":\"notes.txt\"}","status":"completed"}}`
+	thought := `{"type":"response.output_item.done","item":{"id":"rs_1","type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"read it"}]}}`
+	completed := `{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":300,"input_tokens_details":{"cached_tokens":280}}}}`
+	for name, test := range map[string]struct {
+		models    string
+		responses func(input []json.RawMessage) (int, string)
+		want      []string
+		fails     bool
+	}{
+		"everything works": {
+			responses: func(input []json.RawMessage) (int, string) {
+				if len(input) == 1 {
+					return 200, sse(`{"type":"response.created","response":{}}`, `{"type":"response.function_call_arguments.delta","delta":"{"}`, thought, call, completed)
+				}
+				if len(input) != 4 || !strings.Contains(string(input[1]), `"type":"reasoning"`) || !strings.Contains(string(input[2]), `"call_id":"call_1"`) || !strings.Contains(string(input[3]), `"type":"function_call_output"`) {
+					t.Errorf("the follow-up held %s", input)
+				}
+				found := word.FindStringSubmatch(string(input[3]))
+				return 200, sse(`{"type":"response.output_text.delta","delta":"It is `+found[1]+`"}`, completed)
+			},
+			want: []string{"ok    one request can hold 32768 tokens", "the Responses API answered", "a tool call and its result made a full trip", "reused 280 of 300", `wire_api = "responses"`},
+		},
+		"an engine without the Responses API": {
+			responses: func([]json.RawMessage) (int, string) {
+				return 501, `{"error":{"type":"unsupported_error","message":"no connected worker's engine answers this API, update llama.cpp on the workers"}}`
+			},
+			want: []string{"the first Responses request: no connected worker's engine answers this API, update llama.cpp"}, fails: true,
+		},
+		"a result the model ignores": {
+			responses: func(input []json.RawMessage) (int, string) {
+				if len(input) == 1 {
+					return 200, sse(call, completed)
+				}
+				return 200, sse(`{"type":"response.output_text.delta","delta":"no idea"}`, completed)
+			},
+			want: []string{"through the Responses API the model did not use what the tool returned"}, fails: true,
+		},
+		"a failed response": {
+			responses: func([]json.RawMessage) (int, string) {
+				return 200, sse(`{"type":"response.failed","response":{"status":"failed","error":{"message":"the answer was interrupted after it started"}}}`)
+			},
+			want: []string{"the first Responses request: the answer was interrupted"}, fails: true,
+		},
+		"a context too small for Codex": {
+			models: strings.Replace(listed, "32768", "16384", 1), want: []string{"the tool needs 24576"}, fails: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/models":
+					fmt.Fprintf(w, `{"data":[%s]}`, cmp.Or(test.models, listed))
+				case "/v1/chat/completions":
+					var body struct{ Messages []any }
+					json.NewDecoder(r.Body).Decode(&body)
+					if len(body.Messages) == 1 {
+						fmt.Fprint(w, chatCall)
+						return
+					}
+					fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chatEvent(`{"content":"`+word.FindStringSubmatch(fmt.Sprint(body.Messages))[1]+`"}`, "stop"))
+				case "/v1/responses":
+					var body struct {
+						Input []json.RawMessage `json:"input"`
+						Tools []struct {
+							Type, Name string
+						} `json:"tools"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Tools) != 1 || body.Tools[0].Type != "function" || body.Tools[0].Name != "read_file" {
+						t.Errorf("got %v with tools %v", err, body.Tools)
+					}
+					status, reply := test.responses(body.Input)
+					w.WriteHeader(status)
+					fmt.Fprint(w, reply)
+				}
+			}))
+			defer server.Close()
+			key := filepath.Join(t.TempDir(), "key")
+			if err := os.WriteFile(key, []byte("key"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			code := execute(t.Context(), []string{"check", "--codex", "--api", server.URL, "--api-key-file", key}, &stdout, &stderr)
+			if (code != 0) != test.fails {
+				t.Fatalf("exit %d: %s%s", code, &stdout, &stderr)
+			}
+			for _, want := range test.want {
+				if !strings.Contains(stdout.String(), want) {
+					t.Errorf("missing %q in:\n%s", want, &stdout)
+				}
+			}
+			if !test.fails && !strings.Contains(stdout.String(), `base_url = "`+server.URL+`/v1"`) {
+				t.Errorf("the settings do not name the API:\n%s", &stdout)
+			}
+		})
 	}
 }

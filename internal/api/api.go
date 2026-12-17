@@ -67,6 +67,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /v1/chat/completions", a.authenticated(a.idempotent(a.complete)))
 	mux.Handle("POST /v1/messages", a.authenticated(a.idempotent(a.createMessage)))
 	mux.Handle("POST /v1/messages/count_tokens", a.authenticated(a.idempotent(a.countTokens)))
+	mux.Handle("POST /v1/responses", a.authenticated(a.idempotent(a.createResponse)))
 	if a.saved != nil {
 		a.handleBatches(mux)
 	}
@@ -304,6 +305,7 @@ func toAPIError(err error) apiError {
 		{coordinator.ErrInvalidRequest, http.StatusUnprocessableEntity, "invalid_request_error"},
 		{coordinator.ErrAmbiguousModel, http.StatusConflict, "invalid_request_error"},
 		{coordinator.ErrNoWorker, http.StatusServiceUnavailable, "unavailable_error"},
+		{coordinator.ErrUnsupportedAPI, http.StatusNotImplemented, "unsupported_error"},
 		{coordinator.ErrNotApproved, http.StatusForbidden, "permission_error"},
 		{coordinator.ErrQueueFull, http.StatusTooManyRequests, "overloaded_error"},
 		{coordinator.ErrQueueTimeout, http.StatusServiceUnavailable, "unavailable_error"},

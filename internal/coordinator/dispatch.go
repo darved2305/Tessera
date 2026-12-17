@@ -33,6 +33,7 @@ var (
 	ErrInvalidRequest = errors.New("the model rejected the request")
 	ErrAttemptFailed  = errors.New("the worker could not finish the request")
 	ErrOutputTooLong  = errors.New("the answer is larger than 1 MiB, ask for a stream")
+	ErrUnsupportedAPI = errors.New("no connected worker's engine answers this API, update llama.cpp on the workers")
 
 	errRejected      = errors.New("worker declined the request")
 	errWorkerLost    = errors.New("worker session ended")
@@ -101,6 +102,12 @@ func (c *Coordinator) Generate(ctx context.Context, request Request, emit Emit) 
 	digest, err := c.resolveModel(request.Model)
 	if err != nil {
 		return Answer{}, err
+	}
+	c.mu.Lock()
+	unsupported := !c.members.answer(digest, request.API)
+	c.mu.Unlock()
+	if unsupported {
+		return Answer{}, ErrUnsupportedAPI
 	}
 	logger := c.logger.With("request", rand.Text()[:12])
 	wanted := shapeOf(digest, request)
@@ -546,7 +553,7 @@ func (m *membership) candidates(now time.Time) candidates {
 func (m *membership) offer(now time.Time, policy scheduler.Policy, available candidates, w *waiter) *attempt {
 	work := func(worker *scheduler.Worker) (scheduler.Work, bool) {
 		current := available.members[worker]
-		if !current.active() || !current.serves(w.shape.digest) || !m.approvals.allows(w.shape.digest) || current.failedSinceHeartbeat(w.failures) || m.holds(now, current, w.shape) {
+		if !current.active() || !current.serves(w.shape.digest) || !current.answers(w.shape.api) || !m.approvals.allows(w.shape.digest) || current.failedSinceHeartbeat(w.failures) || m.holds(now, current, w.shape) {
 			return scheduler.Work{}, false
 		}
 		return m.estimate(now, current, w.shape), true
@@ -661,6 +668,31 @@ func (m *membership) forget(current *attempt) {
 
 func (m *member) serves(digest string) bool {
 	return slices.ContainsFunc(m.status.GetModels(), func(model *tesserav1.Model) bool { return model.Sha256 == digest })
+}
+
+var olderWorkerAPIs = []tesserav1.API{tesserav1.API_API_UNSPECIFIED, tesserav1.API_API_CHAT, tesserav1.API_API_MESSAGES, tesserav1.API_API_COUNT_TOKENS}
+
+func (m *member) answers(api tesserav1.API) bool {
+	apis := m.status.GetApis()
+	if len(apis) == 0 {
+		apis = olderWorkerAPIs
+	}
+	return slices.Contains(apis, api)
+}
+
+func (m *membership) answer(digest string, api tesserav1.API) bool {
+	serving := false
+	for _, current := range m.members {
+		starting := len(current.status.GetApis()) == 0 && current.status.GetHealth() != tesserav1.RuntimeHealth_RUNTIME_HEALTH_READY
+		if !current.serves(digest) || starting {
+			continue
+		}
+		if current.answers(api) {
+			return true
+		}
+		serving = true
+	}
+	return !serving
 }
 
 func (m *member) failedSinceHeartbeat(failures map[sessionID]time.Time) bool {

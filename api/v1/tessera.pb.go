@@ -28,6 +28,7 @@ const (
 	API_API_CHAT         API = 1
 	API_API_MESSAGES     API = 2
 	API_API_COUNT_TOKENS API = 3
+	API_API_RESPONSES    API = 4
 )
 
 // Enum value maps for API.
@@ -37,12 +38,14 @@ var (
 		1: "API_CHAT",
 		2: "API_MESSAGES",
 		3: "API_COUNT_TOKENS",
+		4: "API_RESPONSES",
 	}
 	API_value = map[string]int32{
 		"API_UNSPECIFIED":  0,
 		"API_CHAT":         1,
 		"API_MESSAGES":     2,
 		"API_COUNT_TOKENS": 3,
+		"API_RESPONSES":    4,
 	}
 )
 
@@ -1798,6 +1801,7 @@ type WorkerStatus struct {
 	LeavesInMs           *uint64                `protobuf:"varint,9,opt,name=leaves_in_ms,json=leavesInMs,proto3,oneof" json:"leaves_in_ms,omitempty"`
 	SavesConversations   bool                   `protobuf:"varint,10,opt,name=saves_conversations,json=savesConversations,proto3" json:"saves_conversations,omitempty"`
 	Paused               bool                   `protobuf:"varint,11,opt,name=paused,proto3" json:"paused,omitempty"`
+	Apis                 []API                  `protobuf:"varint,12,rep,packed,name=apis,proto3,enum=tessera.v1.API" json:"apis,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1907,6 +1911,13 @@ func (x *WorkerStatus) GetPaused() bool {
 		return x.Paused
 	}
 	return false
+}
+
+func (x *WorkerStatus) GetApis() []API {
+	if x != nil {
+		return x.Apis
+	}
+	return nil
 }
 
 type Speed struct {
@@ -2620,7 +2631,7 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\aRuntime\x12\x16\n" +
 	"\x06engine\x18\x01 \x01(\tR\x06engine\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x18\n" +
-	"\abackend\x18\x03 \x01(\tR\abackend\"\x90\x04\n" +
+	"\abackend\x18\x03 \x01(\tR\abackend\"\xb5\x04\n" +
 	"\fWorkerStatus\x121\n" +
 	"\x06health\x18\x01 \x01(\x0e2\x19.tessera.v1.RuntimeHealthR\x06health\x12#\n" +
 	"\rhealth_detail\x18\x02 \x01(\tR\fhealthDetail\x12)\n" +
@@ -2636,7 +2647,8 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"leavesInMs\x88\x01\x01\x12/\n" +
 	"\x13saves_conversations\x18\n" +
 	" \x01(\bR\x12savesConversations\x12\x16\n" +
-	"\x06paused\x18\v \x01(\bR\x06pausedB\r\n" +
+	"\x06paused\x18\v \x01(\bR\x06paused\x12#\n" +
+	"\x04apis\x18\f \x03(\x0e2\x0f.tessera.v1.APIR\x04apisB\r\n" +
 	"\v_busy_slotsB\x19\n" +
 	"\x17_available_memory_bytesB\x0f\n" +
 	"\r_leaves_in_ms\"\xa3\x01\n" +
@@ -2689,12 +2701,13 @@ const file_api_v1_tessera_proto_rawDesc = "" +
 	"\rreread_tokens\x18\v \x01(\rR\frereadTokens\x12\x1b\n" +
 	"\treread_ms\x18\f \x01(\x01R\brereadMs\x12'\n" +
 	"\x05cause\x18\r \x01(\x0e2\x11.tessera.v1.CauseR\x05cause\x12%\n" +
-	"\x0echanged_fields\x18\x0e \x03(\tR\rchangedFields*P\n" +
+	"\x0echanged_fields\x18\x0e \x03(\tR\rchangedFields*c\n" +
 	"\x03API\x12\x13\n" +
 	"\x0fAPI_UNSPECIFIED\x10\x00\x12\f\n" +
 	"\bAPI_CHAT\x10\x01\x12\x10\n" +
 	"\fAPI_MESSAGES\x10\x02\x12\x14\n" +
-	"\x10API_COUNT_TOKENS\x10\x03*\x97\x01\n" +
+	"\x10API_COUNT_TOKENS\x10\x03\x12\x11\n" +
+	"\rAPI_RESPONSES\x10\x04*\x97\x01\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11OUTCOME_COMPLETED\x10\x01\x12\x14\n" +
@@ -2823,26 +2836,27 @@ var file_api_v1_tessera_proto_depIdxs = []int32{
 	3,  // 20: tessera.v1.WorkerStatus.health:type_name -> tessera.v1.RuntimeHealth
 	27, // 21: tessera.v1.WorkerStatus.models:type_name -> tessera.v1.Model
 	26, // 22: tessera.v1.WorkerStatus.speeds:type_name -> tessera.v1.Speed
-	30, // 23: tessera.v1.ListWorkersResponse.workers:type_name -> tessera.v1.Worker
-	4,  // 24: tessera.v1.Worker.state:type_name -> tessera.v1.SessionState
-	22, // 25: tessera.v1.Worker.hardware:type_name -> tessera.v1.Hardware
-	24, // 26: tessera.v1.Worker.runtime:type_name -> tessera.v1.Runtime
-	25, // 27: tessera.v1.Worker.status:type_name -> tessera.v1.WorkerStatus
-	33, // 28: tessera.v1.ListTurnsResponse.turns:type_name -> tessera.v1.Turn
-	5,  // 29: tessera.v1.Turn.cause:type_name -> tessera.v1.Cause
-	6,  // 30: tessera.v1.WorkerService.Connect:input_type -> tessera.v1.ConnectRequest
-	9,  // 31: tessera.v1.WorkerService.Run:input_type -> tessera.v1.RunRequest
-	28, // 32: tessera.v1.ClusterService.ListWorkers:input_type -> tessera.v1.ListWorkersRequest
-	31, // 33: tessera.v1.ClusterService.ListTurns:input_type -> tessera.v1.ListTurnsRequest
-	7,  // 34: tessera.v1.WorkerService.Connect:output_type -> tessera.v1.ConnectResponse
-	10, // 35: tessera.v1.WorkerService.Run:output_type -> tessera.v1.RunResponse
-	29, // 36: tessera.v1.ClusterService.ListWorkers:output_type -> tessera.v1.ListWorkersResponse
-	32, // 37: tessera.v1.ClusterService.ListTurns:output_type -> tessera.v1.ListTurnsResponse
-	34, // [34:38] is the sub-list for method output_type
-	30, // [30:34] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	0,  // 23: tessera.v1.WorkerStatus.apis:type_name -> tessera.v1.API
+	30, // 24: tessera.v1.ListWorkersResponse.workers:type_name -> tessera.v1.Worker
+	4,  // 25: tessera.v1.Worker.state:type_name -> tessera.v1.SessionState
+	22, // 26: tessera.v1.Worker.hardware:type_name -> tessera.v1.Hardware
+	24, // 27: tessera.v1.Worker.runtime:type_name -> tessera.v1.Runtime
+	25, // 28: tessera.v1.Worker.status:type_name -> tessera.v1.WorkerStatus
+	33, // 29: tessera.v1.ListTurnsResponse.turns:type_name -> tessera.v1.Turn
+	5,  // 30: tessera.v1.Turn.cause:type_name -> tessera.v1.Cause
+	6,  // 31: tessera.v1.WorkerService.Connect:input_type -> tessera.v1.ConnectRequest
+	9,  // 32: tessera.v1.WorkerService.Run:input_type -> tessera.v1.RunRequest
+	28, // 33: tessera.v1.ClusterService.ListWorkers:input_type -> tessera.v1.ListWorkersRequest
+	31, // 34: tessera.v1.ClusterService.ListTurns:input_type -> tessera.v1.ListTurnsRequest
+	7,  // 35: tessera.v1.WorkerService.Connect:output_type -> tessera.v1.ConnectResponse
+	10, // 36: tessera.v1.WorkerService.Run:output_type -> tessera.v1.RunResponse
+	29, // 37: tessera.v1.ClusterService.ListWorkers:output_type -> tessera.v1.ListWorkersResponse
+	32, // 38: tessera.v1.ClusterService.ListTurns:output_type -> tessera.v1.ListTurnsResponse
+	35, // [35:39] is the sub-list for method output_type
+	31, // [31:35] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_api_v1_tessera_proto_init() }

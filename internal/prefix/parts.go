@@ -23,19 +23,26 @@ const (
 )
 
 type Part struct {
-	Group Group
-	Role  Role
-	Index int
-	Bytes int
-	Mark  uint64
+	Section string
+	Group   Group
+	Role    Role
+	Index   int
+	Bytes   int
+	Mark    uint64
 }
 
 var (
 	seed     = maphash.MakeSeed()
-	settings = []string{"tool_choice", "parallel_tool_calls", "response_format", "reasoning_effort", "thinking"}
+	settings = []string{"tool_choice", "parallel_tool_calls", "response_format", "reasoning_effort", "thinking", "reasoning", "text"}
 )
 
 func (p Part) Field() string {
+	if p.Section == instructionsField {
+		return p.Section
+	}
+	if p.Section != "" && p.Group != Settings {
+		return fmt.Sprintf("%s[%d]", p.Section, p.Index)
+	}
 	switch p.Group {
 	case Tools:
 		return fmt.Sprintf("tools[%d]", p.Index)

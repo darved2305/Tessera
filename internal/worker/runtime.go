@@ -69,6 +69,7 @@ func superviseRuntime(ctx context.Context, lending *lender, cfg config.Engine, m
 			status.TotalSlots = 0
 			status.Models = nil
 			status.Speeds = nil
+			status.Apis = nil
 		})
 		select {
 		case <-ctx.Done():
@@ -128,6 +129,10 @@ func monitorEngine(ctx context.Context, lending Lending, e *engine.Engine, cfg c
 			}
 		}
 	}()
+	apis, err := answeredAPIs(ctx, e.Client())
+	if err != nil {
+		return err
+	}
 	work.trust(measured.Speeds, calibration.LearningWindow)
 	work.use(remembered, loaded.Sha256, properties.Slots)
 	board.update(func(status *tesserav1.WorkerStatus) {
@@ -136,6 +141,7 @@ func monitorEngine(ctx context.Context, lending Lending, e *engine.Engine, cfg c
 		status.TotalSlots = uint32(properties.Slots)
 		status.Models = []*tesserav1.Model{loaded}
 		status.Speeds = measured.Speeds
+		status.Apis = apis
 	})
 	ticker := time.NewTicker(config.Milliseconds(cfg.ProbeIntervalMS))
 	defer ticker.Stop()
@@ -166,6 +172,20 @@ func monitorEngine(ctx context.Context, lending Lending, e *engine.Engine, cfg c
 			}
 		})
 	}
+}
+
+func answeredAPIs(ctx context.Context, client *engine.Client) ([]tesserav1.API, error) {
+	apis := []tesserav1.API{tesserav1.API_API_UNSPECIFIED}
+	for _, api := range []tesserav1.API{tesserav1.API_API_CHAT, tesserav1.API_API_MESSAGES, tesserav1.API_API_COUNT_TOKENS, tesserav1.API_API_RESPONSES} {
+		answers, err := client.Answers(ctx, enginePaths[api])
+		if err != nil {
+			return nil, err
+		}
+		if answers {
+			apis = append(apis, api)
+		}
+	}
+	return apis, nil
 }
 
 func becomesQuiet(ctx context.Context, client *engine.Client, timeout time.Duration) bool {

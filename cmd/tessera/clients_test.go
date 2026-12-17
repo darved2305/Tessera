@@ -30,14 +30,16 @@ const (
 )
 
 type script struct {
-	Status  int      `json:"status"`
-	Body    string   `json:"body"`
-	Events  []string `json:"events"`
-	Hang    bool     `json:"hang"`
-	Hangup  bool     `json:"hangup"`
-	NoDone  bool     `json:"no_done"`
-	Stuck   bool     `json:"stuck"`
-	PauseMS int      `json:"pause_ms"`
+	Status   int      `json:"status"`
+	Body     string   `json:"body"`
+	Events   []string `json:"events"`
+	Hang     bool     `json:"hang"`
+	Hangup   bool     `json:"hangup"`
+	NoDone   bool     `json:"no_done"`
+	Stuck    bool     `json:"stuck"`
+	PauseMS  int      `json:"pause_ms"`
+	CutFirst int      `json:"cut_first"`
+	CutAfter int      `json:"cut_after"`
 }
 
 func runScriptedEngine(directory string, args []string) {
@@ -79,6 +81,10 @@ func runScriptedEngine(directory string, args []string) {
 	mux.HandleFunc("POST /", func(w http.ResponseWriter, r *http.Request) {
 		working.Add(1)
 		defer working.Add(-1)
+		if _, err := os.Stat(filepath.Join(directory, "no-responses")); err == nil && r.URL.Path == "/v1/responses" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		content, err := os.ReadFile(filepath.Join(directory, "script.json"))
 		play := script{Events: []string{chatEvent(`{"content":"ok"}`, "")}}
@@ -88,6 +94,9 @@ func runScriptedEngine(directory string, args []string) {
 			name := filepath.Join(directory, fmt.Sprintf("asked-%d.json", time.Now().UnixNano()))
 			os.WriteFile(name+".new", append([]byte(r.URL.Path+"\n"), body...), 0o600)
 			os.Rename(name+".new", name)
+			if earlier, _ := filepath.Glob(filepath.Join(directory, "asked-*.json")); len(earlier) <= play.CutFirst {
+				play.Events, play.Hangup = play.Events[:play.CutAfter], true
+			}
 		}
 		if play.Status != 0 {
 			w.WriteHeader(play.Status)
@@ -210,9 +219,35 @@ func readConversation(t *testing.T, response *http.Response) conversation {
 	return got
 }
 
-func TestCodingClientRequests(t *testing.T) {
+type scriptedCluster struct {
+	directory   string
+	address     string
+	api         string
+	key         string
+	coordinator *process
+	worker      *process
+}
+
+func scriptedIdle(worker *tesserav1.Worker) bool {
+	return worker != nil && worker.Available && worker.ReservedSlots == 0
+}
+
+func startScriptedCluster(t *testing.T, id string, markers ...string) *scriptedCluster {
+	t.Helper()
 	coordinator, address := startCoordinator(t, "127.0.0.1:0")
-	directory := t.TempDir()
+	c := &scriptedCluster{directory: t.TempDir(), address: address, coordinator: coordinator}
+	c.worker = startScriptedWorker(t, address, id, c.directory, markers...)
+	key, err := os.ReadFile(stateOf(address) + "/api.key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, _ := apiAddresses.Load(address)
+	c.api, c.key = api.(string), strings.TrimSpace(string(key))
+	return c
+}
+
+func startScriptedWorker(t *testing.T, address, id, directory string, markers ...string) *process {
+	t.Helper()
 	write := func(name, content string, mode os.FileMode) string {
 		path := filepath.Join(directory, name)
 		if err := os.WriteFile(path, []byte(content), mode); err != nil {
@@ -220,63 +255,84 @@ func TestCodingClientRequests(t *testing.T) {
 		}
 		return path
 	}
+	for _, marker := range markers {
+		write(marker, "", 0o600)
+	}
 	engine := write("engine", fmt.Sprintf("#!/bin/sh\n%s='%s' exec '%s' \"$@\"\n", scriptedEngine, directory, os.Args[0]), 0o700)
 	model := write("scripted.gguf", "weights", 0o600)
-	worker := startProcess(t, nil, "join", "--coordinator", address, "--token-file", workerToken(t, address, "scripted"), "--id", "scripted",
+	worker := startProcess(t, nil, "join", "--coordinator", address, "--token-file", workerToken(t, address, id), "--id", id,
 		"--engine", engine, "--model", model, "--slots", "2", "--context", strconv.Itoa(scriptedContext))
-	idle := func(worker *tesserav1.Worker) bool {
-		return worker != nil && worker.Available && worker.ReservedSlots == 0
-	}
-	if joined := awaitWorker(t, address, "scripted", "available", idle); !joined.Status.SavesConversations {
+	if joined := awaitWorker(t, address, id, "available", scriptedIdle); !joined.Status.SavesConversations {
 		t.Error("the worker does not say that it keeps conversations")
 	}
-	key, err := os.ReadFile(stateOf(address) + "/api.key")
+	return worker
+}
+
+func (c *scriptedCluster) write(t *testing.T, name, content string, mode os.FileMode) string {
+	t.Helper()
+	path := filepath.Join(c.directory, name)
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func (c *scriptedCluster) send(ctx context.Context, t *testing.T, play script, path, body string) *http.Response {
+	t.Helper()
+	encoded, err := json.Marshal(play)
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, _ := apiAddresses.Load(address)
+	old, _ := filepath.Glob(filepath.Join(c.directory, "asked-*.json"))
+	for _, name := range append(old, filepath.Join(c.directory, "cancelled")) {
+		os.Remove(name)
+	}
+	c.write(t, "script.json", string(encoded), 0o600)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+c.api+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+c.key)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
 
-	send := func(ctx context.Context, t *testing.T, play script, path, body string) *http.Response {
-		t.Helper()
-		encoded, err := json.Marshal(play)
+func (c *scriptedCluster) asked(t *testing.T) (string, []map[string]any) {
+	t.Helper()
+	names, _ := filepath.Glob(filepath.Join(c.directory, "asked-*.json"))
+	slices.Sort(names)
+	path := ""
+	var bodies []map[string]any
+	for _, name := range names {
+		content, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		old, _ := filepath.Glob(filepath.Join(directory, "asked-*.json"))
-		for _, name := range append(old, filepath.Join(directory, "cancelled")) {
-			os.Remove(name)
-		}
-		write("script.json", string(encoded), 0o600)
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+api.(string)+path, strings.NewReader(body))
-		if err != nil {
+		line, encoded, _ := strings.Cut(string(content), "\n")
+		var body map[string]any
+		if err := json.Unmarshal([]byte(encoded), &body); err != nil {
 			t.Fatal(err)
 		}
-		request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(key)))
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return response
+		path, bodies = line, append(bodies, body)
 	}
-	asked := func(t *testing.T) (string, []map[string]any) {
-		t.Helper()
-		names, _ := filepath.Glob(filepath.Join(directory, "asked-*.json"))
-		path := ""
-		var bodies []map[string]any
-		for _, name := range names {
-			content, err := os.ReadFile(name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			line, encoded, _ := strings.Cut(string(content), "\n")
-			var body map[string]any
-			if err := json.Unmarshal([]byte(encoded), &body); err != nil {
-				t.Fatal(err)
-			}
-			path, bodies = line, append(bodies, body)
-		}
-		return path, bodies
-	}
+	return path, bodies
+}
+
+func (c *scriptedCluster) stop(t *testing.T) {
+	t.Helper()
+	c.worker.signal(t, syscall.SIGTERM)
+	c.worker.expectExit(t, 0)
+	c.coordinator.signal(t, syscall.SIGTERM)
+	c.coordinator.expectExit(t, 0)
+}
+
+func TestCodingClientRequests(t *testing.T) {
+	cluster := startScriptedCluster(t, "scripted")
+	directory, address, idle := cluster.directory, cluster.address, scriptedIdle
+	send, asked := cluster.send, cluster.asked
 	const (
 		chat     = "/v1/chat/completions"
 		messages = "/v1/messages"
@@ -558,8 +614,5 @@ func TestCodingClientRequests(t *testing.T) {
 		}
 	})
 
-	worker.signal(t, syscall.SIGTERM)
-	worker.expectExit(t, 0)
-	coordinator.signal(t, syscall.SIGTERM)
-	coordinator.expectExit(t, 0)
+	cluster.stop(t)
 }

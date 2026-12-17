@@ -106,3 +106,30 @@ func TestSystemMessagesBelongToTheSharedStart(t *testing.T) {
 		t.Fatal("a returning session pushed out another one that only shares its system message")
 	}
 }
+
+func TestResponsesBodiesKeepTheirConversation(t *testing.T) {
+	first := `{"instructions":"rules","tools":[{"type":"function","name":"run"}],"reasoning":{"effort":"low"},"input":[` +
+		`{"type":"message","id":"m1","role":"developer","content":[{"type":"input_text","text":"be careful"}]},` +
+		`{"type":"message","id":"m2","role":"user","content":[{"type":"input_text","text":"list"}]}]}`
+	next := strings.TrimSuffix(first, "]}") + `,{"type":"function_call","call_id":"c1","name":"run","arguments":"{}"},` +
+		`{"type":"function_call_output","call_id":"c1","output":"a.py"}]}`
+	before, after := OfBody(decode(t, first)), OfBody(decode(t, next))
+	if len(after) != len(before)+2 || !slices.Equal(after[:len(before)], before) {
+		t.Fatalf("the follow-up does not continue the first turn: %v then %v", before, after)
+	}
+	_, parts := Outline(decode(t, next))
+	var fields []string
+	for _, part := range parts {
+		fields = append(fields, part.Field())
+	}
+	want := []string{"tools[0]", "instructions", "input[0]", "input[1]", "input[2]", "input[3]", "reasoning"}
+	if !slices.Equal(fields, want) || parts[1].Group != System || parts[2].Role != SystemRole || parts[4].Role != AssistantRole || parts[5].Role != OtherRole {
+		t.Fatalf("got %v as %v", fields, parts)
+	}
+	if lastKey(t, `{"input":"list"}`) != lastKey(t, `{"input":[{"role":"user","content":"list"}]}`) {
+		t.Fatal("text input is treated as another conversation than the same message as an item")
+	}
+	if lastKey(t, `{"input":"list"}`) == lastKey(t, `{"input":"other"}`) {
+		t.Fatal("different text input is treated as the same conversation")
+	}
+}

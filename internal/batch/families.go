@@ -1,10 +1,9 @@
-package jobs
+package batch
 
 import (
 	"encoding/json"
 	"slices"
 
-	"github.com/darved2305/Tessera/internal/batch"
 	"github.com/darved2305/Tessera/internal/prefix"
 )
 
@@ -12,7 +11,7 @@ const comparedBytes = 16 << 10
 
 var sharedFields = []string{"model", "tools", "system", "instructions", "messages", "input"}
 
-func families(items []batch.Item, minShared int) []int {
+func Families(items []Item, minShared int) []int {
 	found := make([]int, len(items))
 	for i := range found {
 		found[i] = -1
@@ -53,7 +52,7 @@ func families(items []batch.Item, minShared int) []int {
 	return found
 }
 
-func sharedStart(item batch.Item) string {
+func sharedStart(item Item) string {
 	body, err := prefix.DecodeBody(item.Body)
 	if err != nil {
 		return ""

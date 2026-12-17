@@ -146,6 +146,7 @@ type Config struct {
 	RetryBase   time.Duration
 	RetryMax    time.Duration
 	Concurrency int
+	MinShared   int
 }
 
 func Run(ctx context.Context, cfg Config, items []Item, record func(Outcome) error) error {
@@ -156,36 +157,39 @@ func Run(ctx context.Context, cfg Config, items []Item, record func(Outcome) err
 		defer cancel()
 	}
 	limit := newWindow(cfg.Concurrency, len(items))
+	queue := newSendOrder(items, cfg.MinShared)
 	var (
 		wg       sync.WaitGroup
 		mu       sync.Mutex
 		firstErr error
 	)
-	for _, item := range items {
-		if err := limit.acquire(ctx); err != nil {
-			outcome := Outcome{CustomID: item.CustomID, Run: cfg.Run, Request: item.Fingerprint(), Error: &Failure{Code: "deadline", Message: "the batch deadline passed before it was sent"}}
-			mu.Lock()
-			if err := record(outcome); err != nil && firstErr == nil {
-				firstErr = err
-			}
-			mu.Unlock()
-			continue
+	save := func(outcome Outcome) {
+		mu.Lock()
+		defer mu.Unlock()
+		if err := record(outcome); err != nil && firstErr == nil {
+			firstErr = err
+			cancel()
 		}
-		wg.Go(func() {
-			outcome := send(ctx, cfg, item, limit)
-			mu.Lock()
-			defer mu.Unlock()
-			if err := record(outcome); err != nil && firstErr == nil {
-				firstErr = err
-				cancel()
+	}
+	for {
+		if err := limit.acquire(ctx); err != nil {
+			for _, item := range queue.rest() {
+				save(Outcome{CustomID: item.CustomID, Run: cfg.Run, Request: item.Fingerprint(), Error: &Failure{Code: "deadline", Message: "the batch deadline passed before it was sent"}})
 			}
-		})
+			break
+		}
+		item, found := queue.next()
+		if !found {
+			limit.release()
+			break
+		}
+		wg.Go(func() { save(send(ctx, cfg, item, limit, func() { queue.done(item) })) })
 	}
 	wg.Wait()
 	return firstErr
 }
 
-func send(ctx context.Context, cfg Config, item Item, limit *window) Outcome {
+func send(ctx context.Context, cfg Config, item Item, limit *window, answered func()) Outcome {
 	started := time.Now()
 	outcome := Outcome{CustomID: item.CustomID, Run: cfg.Run, Request: item.Fingerprint()}
 	for {
@@ -202,8 +206,12 @@ func send(ctx context.Context, cfg Config, item Item, limit *window) Outcome {
 		if full {
 			limit.shrink()
 		}
+		final := err == nil && !Retryable(response.StatusCode)
+		if final {
+			answered()
+		}
 		limit.release()
-		if err == nil && !Retryable(response.StatusCode) {
+		if final {
 			outcome.Response, outcome.Error = response, nil
 			limit.grow()
 			return outcome

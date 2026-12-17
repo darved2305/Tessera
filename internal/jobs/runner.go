@@ -73,7 +73,7 @@ func NewRunner(store *Store, execute Execute, load Load, config Config, logger *
 }
 
 func (r *Runner) Submit(ctx context.Context, key string, input [sha256.Size]byte, deadline time.Time, items []batch.Item) (Batch, bool, error) {
-	id, repeated, err := r.store.Accept(ctx, time.Now(), key, input, deadline, items, families(items, r.config.GroupMinShared))
+	id, repeated, err := r.store.Accept(ctx, time.Now(), key, input, deadline, items, batch.Families(items, r.config.GroupMinShared))
 	if err != nil {
 		return Batch{}, false, err
 	}

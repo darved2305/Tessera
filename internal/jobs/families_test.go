@@ -38,22 +38,22 @@ func TestFamiliesShareALongStart(t *testing.T) {
 		asked("m", "short", "h"),
 		{CustomID: "broken", URL: "/v1/chat/completions", Body: json.RawMessage(`{"model":`)},
 	}
-	got := families(list, 1024)
+	got := batch.Families(list, 1024)
 	want := []int{0, 1, 0, -1, 1, 0, -1, -1, -1}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
-	if off := families(list, 0); slices.ContainsFunc(off, func(family int) bool { return family != -1 }) {
+	if off := batch.Families(list, 0); slices.ContainsFunc(off, func(family int) bool { return family != -1 }) {
 		t.Fatalf("grouping is off but got %v", off)
 	}
-	if one := families(list[:1], 1024); !slices.Equal(one, []int{-1}) {
+	if one := batch.Families(list[:1], 1024); !slices.Equal(one, []int{-1}) {
 		t.Fatalf("a single request got %v", one)
 	}
 }
 
 func TestFamiliesSurviveAStartLongerThanIsCompared(t *testing.T) {
 	huge := document("contract", 20_000)
-	got := families([]batch.Item{asked("m", huge, "a"), asked("m", huge, "b")}, 1024)
+	got := batch.Families([]batch.Item{asked("m", huge, "a"), asked("m", huge, "b")}, 1024)
 	if !slices.Equal(got, []int{0, 0}) {
 		t.Fatalf("got %v", got)
 	}
@@ -72,7 +72,7 @@ func TestGroupedClaimOrder(t *testing.T) {
 	s := openStore(t, t.TempDir())
 	long, other := document("report", 400), document("ledger", 400)
 	list := []batch.Item{asked("m", long, "a1"), asked("m", other, "b1"), asked("m", "x", "solo"), asked("m", long, "a2"), asked("m", other, "b2"), asked("m", long, "a3")}
-	if _, _, err := s.Accept(t.Context(), start, "k", sha256.Sum256(nil), start.Add(time.Hour), list, families(list, 1024)); err != nil {
+	if _, _, err := s.Accept(t.Context(), start, "k", sha256.Sum256(nil), start.Add(time.Hour), list, batch.Families(list, 1024)); err != nil {
 		t.Fatal(err)
 	}
 	a, b := familyOf(t, s, "a1"), familyOf(t, s, "b1")
@@ -103,7 +103,7 @@ func TestOverdueRequestGoesFirst(t *testing.T) {
 	s := openStore(t, t.TempDir())
 	long := document("report", 400)
 	list := []batch.Item{asked("m", "x", "old"), asked("m", long, "a1"), asked("m", long, "a2")}
-	if _, _, err := s.Accept(t.Context(), start, "k", sha256.Sum256(nil), start.Add(time.Hour), list, families(list, 1024)); err != nil {
+	if _, _, err := s.Accept(t.Context(), start, "k", sha256.Sum256(nil), start.Add(time.Hour), list, batch.Families(list, 1024)); err != nil {
 		t.Fatal(err)
 	}
 	a := familyOf(t, s, "a1")
@@ -179,7 +179,7 @@ func TestABusyFamilyWaitsForItsOwnAnswer(t *testing.T) {
 	s := openStore(t, t.TempDir())
 	long := document("report", 400)
 	list := []batch.Item{asked("m", long, "a1"), asked("m", long, "a2"), asked("m", "x", "solo")}
-	if _, _, err := s.Accept(t.Context(), start, "k", sha256.Sum256(nil), start.Add(time.Hour), list, families(list, 1024)); err != nil {
+	if _, _, err := s.Accept(t.Context(), start, "k", sha256.Sum256(nil), start.Add(time.Hour), list, batch.Families(list, 1024)); err != nil {
 		t.Fatal(err)
 	}
 	a := familyOf(t, s, "a1")
@@ -198,7 +198,7 @@ func TestAFreedSlotGoesToItsOwnFamily(t *testing.T) {
 	s := openStore(t, t.TempDir())
 	first, second := document("report", 400), document("ledger", 400)
 	list := []batch.Item{asked("m", first, "a1"), asked("m", second, "b1"), asked("m", second, "b2"), asked("m", "x", "solo"), asked("m", first, "a2")}
-	if _, _, err := s.Accept(t.Context(), start, "k", sha256.Sum256(nil), start.Add(time.Hour), list, families(list, 1024)); err != nil {
+	if _, _, err := s.Accept(t.Context(), start, "k", sha256.Sum256(nil), start.Add(time.Hour), list, batch.Families(list, 1024)); err != nil {
 		t.Fatal(err)
 	}
 	a, b := familyOf(t, s, "a1"), familyOf(t, s, "b1")

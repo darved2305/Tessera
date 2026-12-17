@@ -32,14 +32,15 @@ func runBatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	flags.StringVar(&cfg.Batch.APIKeyFile, "api-key-file", cfg.Batch.APIKeyFile, "API key `file`, the coordinator's own by default")
 	flags.StringVar(&cfg.Batch.Deadline, "deadline", cfg.Batch.Deadline, "give up on unanswered requests at this `time`: 08:00, 2h or an RFC 3339 time")
 	flags.IntVar(&cfg.Batch.Concurrency, "concurrency", cfg.Batch.Concurrency, "most requests in flight, 0 to follow what the coordinator accepts")
+	flags.IntVar(&cfg.Batch.MinShared, "group-min-shared", cfg.Batch.MinShared, "run requests whose starts match for this many `bytes` one after another, 0 to send them in file order")
 	if err := parseFlags(flags, &cfg, args); err != nil {
 		return err
 	}
 	if *input == "" || *output == "" {
 		return errors.New("--input and --output are required")
 	}
-	if cfg.Batch.Concurrency < 0 || cfg.Batch.RetryBaseMS < 1 || cfg.Batch.RetryMaxMS < cfg.Batch.RetryBaseMS {
-		return errors.New("batch concurrency must not be negative and retry_max_ms must be at least retry_base_ms, which must be positive")
+	if cfg.Batch.Concurrency < 0 || cfg.Batch.MinShared < 0 || cfg.Batch.RetryBaseMS < 1 || cfg.Batch.RetryMaxMS < cfg.Batch.RetryBaseMS {
+		return errors.New("batch concurrency and group_min_shared_bytes must not be negative, and retry_max_ms must be at least retry_base_ms, which must be positive")
 	}
 	var deadline time.Time
 	if cfg.Batch.Deadline != "" {
@@ -84,6 +85,7 @@ func runBatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		RetryBase:   config.Milliseconds(cfg.Batch.RetryBaseMS),
 		RetryMax:    config.Milliseconds(cfg.Batch.RetryMaxMS),
 		Concurrency: cfg.Batch.Concurrency,
+		MinShared:   cfg.Batch.MinShared,
 	}, pending, func(outcome batch.Outcome) error {
 		if err := results.Record(outcome); err != nil {
 			return err

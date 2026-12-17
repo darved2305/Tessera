@@ -114,6 +114,7 @@ func addEngineFlags(flags *flag.FlagSet, cfg *config.Engine) {
 	flags.StringVar(&cfg.ModelSHA256, "model-sha256", cfg.ModelSHA256, "refuse a model with a different `digest`")
 	flags.IntVar(&cfg.ContextPerSlot, "context", cfg.ContextPerSlot, "context `tokens` per slot")
 	flags.IntVar(&cfg.Slots, "slots", cfg.Slots, "requests processed at once")
+	flags.IntVar(&cfg.CacheRAMMB, "cache-ram-mb", cfg.CacheRAMMB, "most memory the engine keeps recent prompts in, 0 for none")
 	flags.StringVar(&cfg.GPULayers, "gpu-layers", cfg.GPULayers, "layers to offload, a `number` or all")
 }
 

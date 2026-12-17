@@ -57,6 +57,8 @@ func TestEngineValidate(t *testing.T) {
 		"no slots":        {func(e *Engine) { e.Slots = 0 }, "slots"},
 		"rest slots":      {func(e *Engine) { e.Slots, e.RestSlots = 4, 2 }, ""},
 		"negative rest":   {func(e *Engine) { e.RestSlots = -1 }, "rest_slots"},
+		"no prompt cache": {func(e *Engine) { e.CacheRAMMB = 0 }, ""},
+		"negative cache":  {func(e *Engine) { e.CacheRAMMB = -1 }, "cache_ram_mb"},
 		"too many slots":  {func(e *Engine) { e.Slots, e.RestSlots = 60, 5 }, "rest_slots"},
 		"small context":   {func(e *Engine) { e.ContextPerSlot = 1 }, "context_per_slot"},
 		"no stop timeout": {func(e *Engine) { e.StopTimeoutMS = 0 }, "stop_timeout_ms"},

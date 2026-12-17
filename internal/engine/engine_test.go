@@ -191,3 +191,14 @@ func TestRestSlotsAreStartedAsEngineSlots(t *testing.T) {
 		t.Fatalf("the engine has %d slots, want 2 work slots and 3 rest slots", e.Properties().Slots)
 	}
 }
+
+func TestPromptCacheSizeReachesTheEngine(t *testing.T) {
+	for _, size := range []int{0, 512} {
+		cfg := fakeConfig("model.gguf")
+		cfg.CacheRAMMB = size
+		arguments := serverArguments(cfg, 1)
+		if got := argument(arguments, "--cache-ram"); got != strconv.Itoa(size) {
+			t.Fatalf("the engine got --cache-ram %q, want %d", got, size)
+		}
+	}
+}

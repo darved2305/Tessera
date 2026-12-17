@@ -148,6 +148,7 @@ type Engine struct {
 	ContextPerSlot    int    `json:"context_per_slot"`
 	Slots             int    `json:"slots"`
 	RestSlots         int    `json:"rest_slots"`
+	CacheRAMMB        int    `json:"cache_ram_mb"`
 	GPULayers         string `json:"gpu_layers"`
 	StartupTimeoutMS  int    `json:"startup_timeout_ms"`
 	StopTimeoutMS     int    `json:"stop_timeout_ms"`
@@ -168,6 +169,7 @@ func Default() Config {
 			Binary:            "llama-server",
 			ContextPerSlot:    4096,
 			Slots:             1,
+			CacheRAMMB:        1024,
 			GPULayers:         "all",
 			StartupTimeoutMS:  60_000,
 			StopTimeoutMS:     5_000,
@@ -316,6 +318,9 @@ func (e Engine) Validate() error {
 	}
 	if e.Slots < 1 || e.Slots > 64 {
 		return fmt.Errorf("engine slots %d is outside 1 to 64", e.Slots)
+	}
+	if e.CacheRAMMB < 0 || e.CacheRAMMB > 1<<20 {
+		return fmt.Errorf("engine cache_ram_mb %d is outside 0 to %d", e.CacheRAMMB, 1<<20)
 	}
 	if e.RestSlots < 0 || e.Slots+e.RestSlots > 64 {
 		return fmt.Errorf("engine rest_slots %d must be at least 0 and leave slots and rest_slots at most 64 together", e.RestSlots)

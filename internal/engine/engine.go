@@ -217,7 +217,7 @@ func serverArguments(cfg config.Engine, port int) []string {
 		"--fit", "off",
 		"--kv-unified",
 		"--kv-unified-per-slot", strconv.Itoa(cfg.ContextPerSlot),
-		"--cache-ram", "0",
+		"--cache-ram", strconv.Itoa(cfg.CacheRAMMB),
 		"--cors-origins", "localhost",
 		"--offline",
 		"--no-ui",

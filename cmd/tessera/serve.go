@@ -113,6 +113,10 @@ func serveCluster(ctx context.Context, args []string, _, stderr io.Writer) error
 		RetryMax:  config.Milliseconds(cfg.Serve.Jobs.RetryMaxMS),
 		Interval:  config.Milliseconds(cfg.Serve.Jobs.CheckIntervalMS),
 		KeepFor:   time.Duration(cfg.Serve.Jobs.KeepHours) * time.Hour,
+
+		GroupMinShared: cfg.Serve.Jobs.GroupMinShared,
+		GroupHold:      config.Milliseconds(cfg.Serve.Jobs.GroupHoldMS),
+		GroupWarm:      config.Milliseconds(cfg.Serve.Jobs.GroupWarmMS),
 	}, logger)
 	handler.UseBatches(runner)
 	batchesCtx, stopBatches := context.WithCancel(ctx)

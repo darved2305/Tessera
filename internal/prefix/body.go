@@ -95,6 +95,7 @@ func Outline(body map[string]any) ([]Boundary, []Part) {
 	section, messages := turnsOf(body)
 	for i, message := range messages {
 		encoded := encode(message)
+		boundaries = append(boundaries, chain.Inside(encoded)...)
 		boundaries = append(boundaries, chain.Add("message", encoded))
 		parts = append(parts, named(section, NewPart(Messages, i, roleOf(message), encoded)))
 	}

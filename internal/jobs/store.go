@@ -22,7 +22,7 @@ import (
 const (
 	databaseFile  = "batches.db"
 	lockFile      = "batches.lock"
-	schemaVersion = 1
+	schemaVersion = 2
 	resultsPage   = 100
 	cancelledCode = "cancelled"
 )
@@ -56,6 +56,7 @@ CREATE TABLE items (
 	last_error TEXT NOT NULL DEFAULT '',
 	place INTEGER,
 	outcome BLOB,
+	family INTEGER,
 	UNIQUE (batch, custom_id),
 	UNIQUE (batch, place),
 	CHECK ((state = 'finished') = (outcome IS NOT NULL AND place IS NOT NULL AND body IS NULL))
@@ -91,6 +92,7 @@ type Batch struct {
 }
 
 type claim struct {
+	family  int64
 	number  int64
 	claim   int64
 	batch   string
@@ -146,6 +148,10 @@ func (s *Store) open(path string) error {
 		if _, err := s.db.Exec("BEGIN;" + schema + fmt.Sprintf("PRAGMA user_version = %d; COMMIT;", schemaVersion)); err != nil {
 			return err
 		}
+	case 1:
+		if _, err := s.db.Exec(fmt.Sprintf("BEGIN; ALTER TABLE items ADD COLUMN family INTEGER; PRAGMA user_version = %d; COMMIT;", schemaVersion)); err != nil {
+			return err
+		}
 	case schemaVersion:
 	default:
 		return fmt.Errorf("they were written by a newer version of Tessera (format %d)", version)
@@ -173,7 +179,7 @@ func (s *Store) change(ctx context.Context, work func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-func (s *Store) Accept(ctx context.Context, now time.Time, key string, input [sha256.Size]byte, deadline time.Time, items []batch.Item) (string, bool, error) {
+func (s *Store) Accept(ctx context.Context, now time.Time, key string, input [sha256.Size]byte, deadline time.Time, items []batch.Item, family []int) (string, bool, error) {
 	id, repeated := "", false
 	err := s.change(ctx, func(tx *sql.Tx) error {
 		var known []byte
@@ -203,14 +209,31 @@ func (s *Store) Accept(ctx context.Context, now time.Time, key string, input [sh
 			id, key, input[:], now.UnixMilli(), deadline.UnixMilli(), len(items)); err != nil {
 			return err
 		}
-		insert, err := tx.PrepareContext(ctx, "INSERT INTO items (batch, custom_id, path, model, request_sha256, body) VALUES (?, ?, ?, ?, ?, ?)")
+		insert, err := tx.PrepareContext(ctx, "INSERT INTO items (batch, custom_id, path, model, request_sha256, body, family) VALUES (?, ?, ?, ?, ?, ?, ?)")
 		if err != nil {
 			return err
 		}
 		defer insert.Close()
-		for _, item := range items {
-			if _, err := insert.ExecContext(ctx, id, item.CustomID, item.URL, item.Model(), item.Fingerprint(), []byte(item.Body)); err != nil {
+		numbers := make([]int64, len(items))
+		for i, item := range items {
+			var group any
+			if i < len(family) && family[i] >= 0 && family[i] <= i {
+				group = numbers[family[i]]
+				if family[i] == i {
+					group = nil
+				}
+			}
+			result, err := insert.ExecContext(ctx, id, item.CustomID, item.URL, item.Model(), item.Fingerprint(), []byte(item.Body), group)
+			if err != nil {
 				return err
+			}
+			if numbers[i], err = result.LastInsertId(); err != nil {
+				return err
+			}
+			if i < len(family) && family[i] == i {
+				if _, err := tx.ExecContext(ctx, "UPDATE items SET family = number WHERE number = ?", numbers[i]); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -231,21 +254,41 @@ func usedBytes(ctx context.Context, tx *sql.Tx) (int64, error) {
 	return (pages - free) * size, nil
 }
 
-func (s *Store) claim(ctx context.Context, now time.Time, skippedModels []string) (*claim, error) {
+type preference struct {
+	freed   int64
+	warm    []int64
+	busy    []int64
+	overdue int64
+}
+
+func (s *Store) claim(ctx context.Context, now time.Time, skippedModels []string, prefer preference) (*claim, error) {
 	next := &claim{item: batch.Item{Method: "POST"}}
 	var body []byte
 	var started, deadline int64
-	skipped, err := json.Marshal(append([]string{}, skippedModels...))
-	if err != nil {
-		return nil, fmt.Errorf("take a saved request: %w", err)
+	var family sql.NullInt64
+	lists := make([][]byte, 3)
+	for i, list := range []any{append([]string{}, skippedModels...), append([]int64{}, prefer.warm...), append([]int64{}, prefer.busy...)} {
+		encoded, err := json.Marshal(list)
+		if err != nil {
+			return nil, fmt.Errorf("take a saved request: %w", err)
+		}
+		lists[i] = encoded
 	}
-	err = s.db.QueryRowContext(ctx, `
+	err := s.db.QueryRowContext(ctx, `
 		UPDATE items SET state = 'running', claim = claim + 1, tries = tries + 1, first_started_ms = coalesce(first_started_ms, ?1)
-		WHERE number = (SELECT number FROM items WHERE state = 'waiting' AND not_before_ms <= ?1
-			AND model NOT IN (SELECT value FROM json_each(?2)) ORDER BY number LIMIT 1)
-		RETURNING number, claim, batch, tries, first_started_ms, custom_id, path, body,
-			(SELECT deadline_ms FROM batches WHERE id = items.batch)`, now.UnixMilli(), string(skipped)).
-		Scan(&next.number, &next.claim, &next.batch, &next.tries, &started, &next.item.CustomID, &next.item.URL, &body, &deadline)
+		WHERE number = (SELECT number FROM items
+			WHERE state = 'waiting' AND not_before_ms <= ?1 AND model NOT IN (SELECT value FROM json_each(?2))
+			ORDER BY CASE
+				WHEN number = ?5 THEN 0
+				WHEN family = ?6 THEN 1
+				WHEN family IN (SELECT value FROM json_each(?4)) THEN 4
+				WHEN family IN (SELECT value FROM json_each(?3)) THEN 2
+				ELSE 3 END, number
+			LIMIT 1)
+		RETURNING number, claim, batch, tries, first_started_ms, custom_id, path, body, family,
+			(SELECT deadline_ms FROM batches WHERE id = items.batch)`, now.UnixMilli(), string(lists[0]), string(lists[1]), string(lists[2]), prefer.overdue, prefer.freed).
+		Scan(&next.number, &next.claim, &next.batch, &next.tries, &started, &next.item.CustomID, &next.item.URL, &body, &family, &deadline)
+	next.family = family.Int64
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -254,6 +297,20 @@ func (s *Store) claim(ctx context.Context, now time.Time, skippedModels []string
 	}
 	next.item.Body, next.started, next.until = body, time.UnixMilli(started), time.UnixMilli(deadline)
 	return next, nil
+}
+
+func (s *Store) head(ctx context.Context, now time.Time, skippedModels []string) (int64, error) {
+	skipped, err := json.Marshal(append([]string{}, skippedModels...))
+	if err != nil {
+		return 0, err
+	}
+	var number sql.NullInt64
+	err = s.db.QueryRowContext(ctx, `SELECT min(number) FROM items WHERE state = 'waiting' AND not_before_ms <= ?
+		AND model NOT IN (SELECT value FROM json_each(?))`, now.UnixMilli(), string(skipped)).Scan(&number)
+	if err != nil {
+		return 0, fmt.Errorf("find the oldest saved request: %w", err)
+	}
+	return number.Int64, nil
 }
 
 func (s *Store) giveBack(ctx context.Context, taken *claim, notBefore time.Time, countTry bool, reason string) error {

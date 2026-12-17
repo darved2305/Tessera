@@ -41,7 +41,7 @@ func openStore(t *testing.T, directory string) *Store {
 
 func accept(t *testing.T, s *Store, key string, list []batch.Item, deadline time.Time) string {
 	t.Helper()
-	id, _, err := s.Accept(t.Context(), start, key, sha256.Sum256([]byte(key)), deadline, list)
+	id, _, err := s.Accept(t.Context(), start, key, sha256.Sum256([]byte(key)), deadline, list, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,14 +56,14 @@ func TestAcceptedBatchSurvivesReopening(t *testing.T) {
 	directory := t.TempDir()
 	s := openStore(t, directory)
 	id := accept(t, s, "k", items("m", 3), start.Add(time.Hour))
-	again, repeated, err := s.Accept(t.Context(), start, "k", sha256.Sum256([]byte("k")), start.Add(time.Hour), items("m", 3))
+	again, repeated, err := s.Accept(t.Context(), start, "k", sha256.Sum256([]byte("k")), start.Add(time.Hour), items("m", 3), nil)
 	if err != nil || !repeated || again != id {
 		t.Fatalf("a repeated submission gave %s %v %v", again, repeated, err)
 	}
-	if _, _, err := s.Accept(t.Context(), start, "k", sha256.Sum256([]byte("other")), start.Add(time.Hour), items("m", 1)); !errors.Is(err, ErrKeyReused) {
+	if _, _, err := s.Accept(t.Context(), start, "k", sha256.Sum256([]byte("other")), start.Add(time.Hour), items("m", 1), nil); !errors.Is(err, ErrKeyReused) {
 		t.Fatalf("a reused key gave %v", err)
 	}
-	taken, err := s.claim(t.Context(), start, nil)
+	taken, err := s.claim(t.Context(), start, nil, preference{})
 	if err != nil || taken == nil || taken.item.CustomID != "id-000" {
 		t.Fatalf("got %+v, %v", taken, err)
 	}
@@ -77,7 +77,7 @@ func TestAcceptedBatchSurvivesReopening(t *testing.T) {
 	}
 	var claimed []string
 	for {
-		next, err := reopened.claim(t.Context(), start, nil)
+		next, err := reopened.claim(t.Context(), start, nil, preference{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,11 +113,11 @@ func TestAcceptedBatchSurvivesReopening(t *testing.T) {
 func TestOnlyTheCurrentClaimCanFinish(t *testing.T) {
 	s := openStore(t, t.TempDir())
 	id := accept(t, s, "k", items("m", 1), start.Add(time.Hour))
-	first, _ := s.claim(t.Context(), start, nil)
+	first, _ := s.claim(t.Context(), start, nil, preference{})
 	if err := s.giveBack(t.Context(), first, start, true, "busy"); err != nil {
 		t.Fatal(err)
 	}
-	second, _ := s.claim(t.Context(), start, nil)
+	second, _ := s.claim(t.Context(), start, nil, preference{})
 	if second == nil || second.tries != 2 {
 		t.Fatalf("got %+v", second)
 	}
@@ -142,7 +142,7 @@ func TestDeadlineCancelAndModelsThatAreAway(t *testing.T) {
 	s := openStore(t, t.TempDir())
 	late := accept(t, s, "late", items("away", 2), start.Add(time.Minute))
 	stopped := accept(t, s, "stopped", items("here", 2), start.Add(time.Hour))
-	next, _ := s.claim(t.Context(), start, []string{"away"})
+	next, _ := s.claim(t.Context(), start, []string{"away"}, preference{})
 	if next == nil || next.batch != stopped {
 		t.Fatalf("a request for a model that is away was taken: %+v", next)
 	}
@@ -179,7 +179,7 @@ func TestDeadlineCancelAndModelsThatAreAway(t *testing.T) {
 	if b, _ := s.Get(t.Context(), stopped); !b.Cancelled {
 		t.Fatal("the batch does not say it was cancelled")
 	}
-	if next, _ := s.claim(t.Context(), start.Add(2*time.Hour), nil); next != nil {
+	if next, _ := s.claim(t.Context(), start.Add(2*time.Hour), nil, preference{}); next != nil {
 		t.Fatalf("a closed batch still gives out %+v", next)
 	}
 	if forgotten, err := s.forget(t.Context(), start.Add(3*time.Minute)); err != nil || forgotten != 2 {
@@ -196,7 +196,7 @@ func TestSizeLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, _, err := s.Accept(t.Context(), start, "big", sha256.Sum256(nil), start.Add(time.Hour), items(string(make([]byte, 1000)), 100)); !errors.Is(err, ErrFull) {
+	if _, _, err := s.Accept(t.Context(), start, "big", sha256.Sum256(nil), start.Add(time.Hour), items(string(make([]byte, 1000)), 100), nil); !errors.Is(err, ErrFull) {
 		t.Fatalf("got %v", err)
 	}
 	if listed, _ := s.List(t.Context()); len(listed) != 0 {
@@ -326,7 +326,7 @@ func TestStoppingTheCoordinatorUsesNoTry(t *testing.T) {
 	cancel()
 	<-stopped
 	b, _ := s.Get(t.Context(), submitted.ID)
-	next, _ := s.claim(t.Context(), time.Now(), nil)
+	next, _ := s.claim(t.Context(), time.Now(), nil, preference{})
 	if b.Done != 0 || next == nil || next.tries != 1 {
 		t.Fatalf("a request interrupted by a stop was used up: %+v, %+v", b, next)
 	}

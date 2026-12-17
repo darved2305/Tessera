@@ -133,3 +133,39 @@ func TestResponsesBodiesKeepTheirConversation(t *testing.T) {
 		t.Fatal("different text input is treated as the same conversation")
 	}
 }
+
+func TestASharedDocumentInsideAMessageIsRecognised(t *testing.T) {
+	doc := strings.Repeat("contract clause ", 600)
+	first := OfBody(decode(t, `{"messages":[{"role":"system","content":"rules"},{"role":"user","content":"`+doc+` question one"}]}`))
+	second := OfBody(decode(t, `{"messages":[{"role":"system","content":"rules"},{"role":"user","content":"`+doc+` another question"}]}`))
+	shared, _ := Shared(first, second)
+	if shared < len(doc)*2/3 || shared > len(doc)+100 {
+		t.Fatalf("the requests share %d bytes of a %d-byte document", shared, len(doc))
+	}
+	short := OfBody(decode(t, `{"messages":[{"role":"user","content":"hi"}]}`))
+	if len(short) != 1 || short[0].Inside {
+		t.Fatalf("a short message got %v", short)
+	}
+	var chain Chain
+	if inside := chain.Inside(strings.Repeat("x", 1<<20)); len(inside) > 20 || len(inside) == 0 {
+		t.Fatalf("a 1 MiB message got %d inside boundaries", len(inside))
+	}
+	whole := 0
+	for _, boundary := range first {
+		if !boundary.Inside {
+			whole++
+		}
+	}
+	if whole != 2 || NewConversation(Outline(decode(t, `{"messages":[{"role":"system","content":"`+doc+`"},{"role":"user","content":"q"}]}`))).headBytes == 0 {
+		t.Fatal("inside boundaries changed how whole messages are counted")
+	}
+}
+
+func TestTheSharedHeadEndsAtTheLastSystemMessage(t *testing.T) {
+	doc := strings.Repeat("clause ", 2000)
+	conversation := NewConversation(Outline(decode(t, `{"messages":[{"role":"system","content":"rules"},{"role":"user","content":"`+doc+`"},{"role":"assistant","content":"ok"}]}`)))
+	system := OfBody(decode(t, `{"messages":[{"role":"system","content":"rules"}]}`))
+	if conversation.headBytes != system[0].Bytes || !conversation.Returning {
+		t.Fatalf("the head ends at %d bytes, the system message at %d", conversation.headBytes, system[0].Bytes)
+	}
+}

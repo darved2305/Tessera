@@ -140,6 +140,7 @@ func (m *Memory) Chat(ctx context.Context, request engine.ChatRequest, emit func
 	var boundaries []prefix.Boundary
 	var parts []prefix.Part
 	for i, message := range request.Messages {
+		boundaries = append(boundaries, chain.Inside(message.Content)...)
 		boundaries = append(boundaries, chain.Add(message.Role, message.Content))
 		parts = append(parts, prefix.NewPart(prefix.Messages, i, message.Role, message.Content))
 	}

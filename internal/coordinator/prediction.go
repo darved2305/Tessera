@@ -38,6 +38,7 @@ func shapeOf(digest string, request Request) shape {
 	}
 	var chain prefix.Chain
 	for i, message := range request.Messages {
+		s.prefixes = append(s.prefixes, chain.Inside(message.Content)...)
 		s.prefixes = append(s.prefixes, chain.Add(message.Role, message.Content))
 		s.parts = append(s.parts, prefix.NewPart(prefix.Messages, i, message.Role, message.Content))
 	}
@@ -61,12 +62,16 @@ func (m *member) reusableBytes(s shape) int {
 }
 
 func (m *member) refreshMemory(reported [][]byte) {
-	m.remembered = make(map[prefix.Key]struct{}, len(reported))
+	m.remembered = make(map[prefix.Key]struct{}, len(reported)+len(m.answered))
 	for _, key := range reported {
 		if len(key) == prefix.KeyBytes {
 			m.remembered[prefix.Key(key)] = struct{}{}
 		}
 	}
+	for key := range m.answered {
+		m.remembered[key] = struct{}{}
+	}
+	m.answered = nil
 }
 
 func (m *member) refreshProfile(previous *tesserav1.WorkerStatus) {
@@ -158,6 +163,16 @@ func (m *membership) learn(current *attempt, finished *tesserav1.Finished) {
 	if current.expectedReuse > 0 {
 		expected := float64(current.expectedReuse) * m.tokensPerByte(current.shape.digest)
 		owner.reuse.Add(min(float64(finished.CachedPromptTokens)/expected, 1), m.learningWindow)
+	}
+	if owner.remembered == nil {
+		owner.remembered = make(map[prefix.Key]struct{}, len(current.shape.prefixes))
+	}
+	if owner.answered == nil {
+		owner.answered = make(map[prefix.Key]struct{}, len(current.shape.prefixes))
+	}
+	for _, boundary := range current.shape.prefixes {
+		owner.remembered[boundary.Key] = struct{}{}
+		owner.answered[boundary.Key] = struct{}{}
 	}
 }
 

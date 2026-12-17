@@ -476,7 +476,11 @@ func TestConversationReturnsToItsWorker(t *testing.T) {
 	m.learn(first, &tesserav1.Finished{Outcome: tesserav1.Outcome_OUTCOME_COMPLETED, PromptTokens: 1000, GeneratedTokens: 10})
 	m.releaseAttempt(first)
 	answered := turn(long, "answer")
-	m.members[first.worker].refreshMemory([][]byte{answered.prefixes[0].Key[:], answered.prefixes[1].Key[:], {1, 2}})
+	remembered := [][]byte{{1, 2}}
+	for _, boundary := range answered.prefixes {
+		remembered = append(remembered, boundary.Key[:])
+	}
+	m.members[first.worker].refreshMemory(remembered)
 	if other := place(turn("something else")); other.worker == first.worker {
 		t.Fatal("an unrelated request took the worker that rested less")
 	} else {
@@ -493,5 +497,50 @@ func TestConversationReturnsToItsWorker(t *testing.T) {
 	}
 	if reuse, _ := m.members[first.worker].reuse.Value(); reuse > 0.25 {
 		t.Fatalf("reuse that never happens is still expected with weight %v", reuse)
+	}
+}
+
+func TestAnAnswerMarksItsWorkerWarmBeforeTheNextHeartbeat(t *testing.T) {
+	m := newMembership(time.Hour, time.Hour, 10, 20)
+	for _, id := range []workerID{"a", "b"} {
+		r := request(id, "run", 1)
+		r.status = serving(2, "d")
+		r.status.Speeds = []*tesserav1.Speed{{Concurrency: 1, PromptTokensPerSecond: 100, GenerationTokensPerSecond: 50}}
+		mustRegister(t, m, start, r, sessionID(id))
+	}
+	document := strings.Repeat("clause ", 800)
+	asking := func(question string) shape {
+		return shapeOf("d", Request{MaxTokens: 10, Messages: []*tesserav1.ChatMessage{{Role: "user", Content: document + question}}})
+	}
+	place := func(s shape) *attempt {
+		return m.offer(start, scheduler.FastestFinish, m.candidates(start), &waiter{shape: s})
+	}
+	first := place(asking("first question"))
+	m.learn(first, &tesserav1.Finished{Outcome: tesserav1.Outcome_OUTCOME_COMPLETED, PromptTokens: 1000, GeneratedTokens: 10})
+	m.releaseAttempt(first)
+	for i := range 5 {
+		next := place(asking(fmt.Sprint("question ", i)))
+		if next.worker != first.worker || next.expectedReuse < len(document)*2/3 {
+			t.Fatalf("question %d went to %s expecting to reuse %d bytes", i, next.worker, next.expectedReuse)
+		}
+		m.releaseAttempt(next)
+	}
+	m.members[first.worker].refreshMemory([][]byte{{9}})
+	if next := place(asking("after a heartbeat built earlier")); next.worker != first.worker {
+		t.Fatal("a heartbeat sent before the answer erased what the answer left on its worker")
+	} else {
+		m.releaseAttempt(next)
+	}
+	m.members[first.worker].refreshMemory([][]byte{{9}})
+	if next := place(asking("after a later heartbeat")); next.expectedReuse > 0 {
+		t.Fatalf("a worker that no longer reports the document is still expected to reuse %d bytes", next.expectedReuse)
+	} else {
+		m.releaseAttempt(next)
+	}
+	failed := place(asking("other"))
+	m.learn(failed, &tesserav1.Finished{Outcome: tesserav1.Outcome_OUTCOME_FAILED})
+	other := asking("other").prefixes
+	if _, known := m.members[failed.worker].remembered[other[len(other)-1].Key]; known {
+		t.Fatal("a failed answer was recorded as remembered")
 	}
 }

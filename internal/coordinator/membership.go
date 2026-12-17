@@ -52,6 +52,7 @@ type member struct {
 	offers        chan attemptID
 	profile       *scheduler.Profile
 	remembered    map[prefix.Key]struct{}
+	answered      map[prefix.Key]struct{}
 	held          []heldConversation
 	reuse         scheduler.Average
 	leavesAt      time.Time

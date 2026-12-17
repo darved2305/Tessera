@@ -72,6 +72,9 @@ type Jobs struct {
 	RetryBaseMS     int `json:"retry_base_ms"`
 	RetryMaxMS      int `json:"retry_max_ms"`
 	CheckIntervalMS int `json:"check_interval_ms"`
+	GroupMinShared  int `json:"group_min_shared_bytes"`
+	GroupHoldMS     int `json:"group_hold_ms"`
+	GroupWarmMS     int `json:"group_warm_ms"`
 }
 
 type API struct {
@@ -208,6 +211,9 @@ func Default() Config {
 				RetryBaseMS:     250,
 				RetryMaxMS:      10_000,
 				CheckIntervalMS: 200,
+				GroupMinShared:  1_024,
+				GroupHoldMS:     30_000,
+				GroupWarmMS:     60_000,
 			},
 		},
 		Join: Join{
@@ -364,6 +370,9 @@ func (s Serve) Validate() error {
 	if s.Jobs.RetryMaxMS < s.Jobs.RetryBaseMS {
 		return errors.New("serve saved_batches retry_max_ms must be at least retry_base_ms")
 	}
+	if s.Jobs.GroupMinShared < 0 {
+		return errors.New("serve saved_batches group_min_shared_bytes must be 0, which turns grouping off, or more")
+	}
 	return positive(map[string]int{
 		"serve saved_batches max_input_mb":      s.Jobs.MaxInputMB,
 		"serve saved_batches max_stored_mb":     s.Jobs.MaxStoredMB,
@@ -372,6 +381,8 @@ func (s Serve) Validate() error {
 		"serve saved_batches max_tries":         s.Jobs.MaxTries,
 		"serve saved_batches retry_base_ms":     s.Jobs.RetryBaseMS,
 		"serve saved_batches check_interval_ms": s.Jobs.CheckIntervalMS,
+		"serve saved_batches group_hold_ms":     s.Jobs.GroupHoldMS,
+		"serve saved_batches group_warm_ms":     s.Jobs.GroupWarmMS,
 		"serve registration_timeout_ms":         s.RegistrationTimeoutMS,
 		"serve shutdown_timeout_ms":             s.ShutdownTimeoutMS,
 		"serve queue_timeout_ms":                s.QueueTimeoutMS,

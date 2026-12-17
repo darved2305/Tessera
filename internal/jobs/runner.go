@@ -26,6 +26,10 @@ type Config struct {
 	RetryMax  time.Duration
 	Interval  time.Duration
 	KeepFor   time.Duration
+
+	GroupMinShared int
+	GroupHold      time.Duration
+	GroupWarm      time.Duration
 }
 
 type (
@@ -44,7 +48,17 @@ type Runner struct {
 	mu      sync.Mutex
 	running map[int64]runningItem
 	absent  map[string]time.Time
+	groups  groups
 	items   sync.WaitGroup
+}
+
+type groups struct {
+	answered  map[int64]time.Time
+	running   map[int64]int
+	freed     []int64
+	head      int64
+	headSince time.Time
+	forced    int64
 }
 
 type runningItem struct {
@@ -54,11 +68,12 @@ type runningItem struct {
 
 func NewRunner(store *Store, execute Execute, load Load, config Config, logger *slog.Logger) *Runner {
 	return &Runner{store: store, execute: execute, load: load, config: config, logger: logger, wake: make(chan struct{}, 1),
-		running: make(map[int64]runningItem), absent: make(map[string]time.Time)}
+		running: make(map[int64]runningItem), absent: make(map[string]time.Time),
+		groups: groups{answered: make(map[int64]time.Time), running: make(map[int64]int)}}
 }
 
 func (r *Runner) Submit(ctx context.Context, key string, input [sha256.Size]byte, deadline time.Time, items []batch.Item) (Batch, bool, error) {
-	id, repeated, err := r.store.Accept(ctx, time.Now(), key, input, deadline, items)
+	id, repeated, err := r.store.Accept(ctx, time.Now(), key, input, deadline, items, families(items, r.config.GroupMinShared))
 	if err != nil {
 		return Batch{}, false, err
 	}
@@ -141,24 +156,75 @@ func (r *Runner) step(ctx context.Context) error {
 		r.stopBatch(id)
 	}
 	for r.spare() > 0 {
-		next, err := r.store.claim(ctx, time.Now(), r.absentModels())
+		now, skipped := time.Now(), r.absentModels()
+		head, err := r.store.head(ctx, now, skipped)
+		if err != nil {
+			return err
+		}
+		slots, _ := r.load()
+		next, err := r.store.claim(ctx, now, skipped, r.preference(now, head, slots))
 		if err != nil || next == nil {
 			return err
 		}
+		r.logger.Debug("saved request started", "request", next.number, "family", next.family)
 		limited, stop := context.WithDeadline(ctx, next.until)
 		r.mu.Lock()
 		r.running[next.number] = runningItem{batch: next.batch, stop: stop}
+		r.groups.running[next.family]++
 		r.mu.Unlock()
 		r.items.Go(func() {
 			defer stop()
-			r.run(ctx, limited, next)
+			answered := r.run(ctx, limited, next)
 			r.mu.Lock()
 			delete(r.running, next.number)
+			if r.groups.running[next.family]--; r.groups.running[next.family] == 0 {
+				delete(r.groups.running, next.family)
+			}
+			if answered && next.family != 0 {
+				r.groups.answered[next.family] = time.Now()
+				r.groups.freed = append(r.groups.freed, next.family)
+			}
 			r.mu.Unlock()
 			r.poke()
 		})
 	}
 	return nil
+}
+
+func (r *Runner) preference(now time.Time, head int64, slots int) preference {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if head != r.groups.head {
+		r.groups.head, r.groups.headSince = head, now
+	}
+	var prefer preference
+	if len(r.groups.freed) > 0 {
+		prefer.freed, r.groups.freed = r.groups.freed[0], r.groups.freed[1:]
+	}
+	if head != 0 && now.Sub(r.groups.headSince) >= r.config.GroupHold {
+		prefer.overdue = head
+		if r.groups.forced != head {
+			r.groups.forced = head
+			r.logger.Info("a saved request waited too long and goes next", "request", head, "waited", now.Sub(r.groups.headSince).Round(time.Millisecond))
+		}
+	}
+	for family, at := range r.groups.answered {
+		if now.Sub(at) >= r.config.GroupWarm {
+			delete(r.groups.answered, family)
+			continue
+		}
+		if r.groups.running[family] == 0 {
+			prefer.warm = append(prefer.warm, family)
+		}
+	}
+	slices.SortFunc(prefer.warm, func(a, b int64) int { return r.groups.answered[b].Compare(r.groups.answered[a]) })
+	prefer.warm = prefer.warm[:min(len(prefer.warm), max(slots, 1))]
+	for family := range r.groups.running {
+		if family != 0 {
+			prefer.busy = append(prefer.busy, family)
+		}
+	}
+	return prefer
 }
 
 func (r *Runner) spare() int {
@@ -177,7 +243,7 @@ func (r *Runner) absentModels() []string {
 	return slices.Collect(maps.Keys(r.absent))
 }
 
-func (r *Runner) run(ctx, limited context.Context, taken *claim) {
+func (r *Runner) run(ctx, limited context.Context, taken *claim) bool {
 	response := r.execute(limited, taken.item.URL, taken.item.Body)
 	status := response.StatusCode
 	unavailable := status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable
@@ -211,6 +277,7 @@ func (r *Runner) run(ctx, limited context.Context, taken *claim) {
 			return r.store.finish(saving, time.Now(), taken, outcome)
 		})
 	}
+	return status >= http.StatusOK && status < http.StatusMultipleChoices
 }
 
 func (r *Runner) save(ctx context.Context, taken *claim, write func(context.Context) error) {

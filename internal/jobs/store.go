@@ -126,6 +126,10 @@ func Open(directory string, limitBytes int64) (*Store, error) {
 }
 
 func (s *Store) open(path string) error {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err

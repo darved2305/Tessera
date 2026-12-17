@@ -343,3 +343,34 @@ func TestOpenCreatesAPrivateDirectory(t *testing.T) {
 		t.Fatalf("got %v, %v", info, err)
 	}
 }
+
+func TestStoreOpensInAnyFolder(t *testing.T) {
+	base := t.TempDir()
+	t.Chdir(base)
+	for _, directory := range []string{"state", "with space (1)", "odd#name?x=1", filepath.Join(base, "absolute")} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Open(directory, 1<<30)
+		if err != nil {
+			t.Fatalf("%q: %v", directory, err)
+		}
+		accept(t, s, directory, items("m", 1), start.Add(time.Hour))
+		s.Close()
+		absolute := directory
+		if !filepath.IsAbs(absolute) {
+			absolute = filepath.Join(base, directory)
+		}
+		if _, err := os.Stat(filepath.Join(absolute, databaseFile)); err != nil {
+			t.Fatalf("%q: the database is not inside the folder: %v", directory, err)
+		}
+		reopened, err := Open(directory, 1<<30)
+		if err != nil {
+			t.Fatalf("%q reopened: %v", directory, err)
+		}
+		reopened.Close()
+	}
+	if entries, _ := os.ReadDir(base); len(entries) != 4 {
+		t.Fatalf("files appeared outside the state folders: %v", entries)
+	}
+}

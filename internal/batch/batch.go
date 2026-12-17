@@ -147,6 +147,7 @@ type Config struct {
 	RetryMax    time.Duration
 	Concurrency int
 	MinShared   int
+	QueueLimit  time.Duration
 }
 
 func Run(ctx context.Context, cfg Config, items []Item, record func(Outcome) error) error {
@@ -213,7 +214,11 @@ func send(ctx context.Context, cfg Config, item Item, limit *window, answered fu
 		limit.release()
 		if final {
 			outcome.Response, outcome.Error = response, nil
-			limit.grow()
+			if cfg.QueueLimit > 0 && time.Duration(response.QueuedMS)*time.Millisecond > cfg.QueueLimit {
+				limit.ease()
+			} else {
+				limit.grow()
+			}
 			return outcome
 		}
 		failure := &Failure{Code: "unavailable"}
@@ -360,6 +365,16 @@ func (w *window) shrink() {
 	defer w.mu.Unlock()
 	if w.adaptive {
 		w.cap = max(min(w.cap, w.inFlight/2), 1)
+		w.answered = 0
+		w.slowStart = false
+	}
+}
+
+func (w *window) ease() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.adaptive {
+		w.cap = max(w.cap-1, 1)
 		w.answered = 0
 		w.slowStart = false
 	}

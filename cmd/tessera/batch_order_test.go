@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestBatchSendsADocumentsQuestionsTogether(t *testing.T) {
@@ -45,5 +46,45 @@ func TestBatchSendsADocumentsQuestionsTogether(t *testing.T) {
 		if code != 0 || !slices.Equal(order, want) {
 			t.Fatalf("--group-min-shared %s: exit %d, sent %v, want %v: %s", setting, code, order, want, stderr.String())
 		}
+	}
+}
+
+func TestBatchUsesTheQueueLimitSetting(t *testing.T) {
+	var lines strings.Builder
+	for i := range 200 {
+		fmt.Fprintf(&lines, `{"custom_id":"q%d","method":"POST","url":"/v1/chat/completions","body":{"model":"m","messages":[{"role":"user","content":"%d"}]}}`+"\n", i, i)
+	}
+	directory := t.TempDir()
+	input, key, settings := filepath.Join(directory, "in.jsonl"), filepath.Join(directory, "key"), filepath.Join(directory, "config.json")
+	os.WriteFile(input, []byte(lines.String()), 0o600)
+	os.WriteFile(key, []byte("key"), 0o600)
+	os.WriteFile(settings, []byte(`{"batch":{"queue_limit_ms":5}}`), 0o600)
+	slots := make(chan struct{}, 2)
+	var mu sync.Mutex
+	inFlight, peak, arrivals := 0, 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		inFlight++
+		if arrivals++; arrivals > 100 {
+			peak = max(peak, inFlight)
+		}
+		mu.Unlock()
+		arrived := time.Now()
+		slots <- struct{}{}
+		waited := time.Since(arrived)
+		time.Sleep(10 * time.Millisecond)
+		<-slots
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		w.Header().Set("Tessera-Queued-Ms", fmt.Sprint(waited.Milliseconds()))
+		w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	code := execute(t.Context(), []string{"batch", "--config", settings, "--input", input, "--output", filepath.Join(directory, "out.jsonl"),
+		"--api", server.URL, "--api-key-file", key}, &stdout, &stderr)
+	if code != 0 || peak > 5 {
+		t.Fatalf("exit %d, %d in flight for 2 slots in the second half: %s", code, peak, stderr.String())
 	}
 }

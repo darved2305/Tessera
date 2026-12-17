@@ -39,8 +39,8 @@ func runBatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	if *input == "" || *output == "" {
 		return errors.New("--input and --output are required")
 	}
-	if cfg.Batch.Concurrency < 0 || cfg.Batch.MinShared < 0 || cfg.Batch.RetryBaseMS < 1 || cfg.Batch.RetryMaxMS < cfg.Batch.RetryBaseMS {
-		return errors.New("batch concurrency and group_min_shared_bytes must not be negative, and retry_max_ms must be at least retry_base_ms, which must be positive")
+	if cfg.Batch.Concurrency < 0 || cfg.Batch.MinShared < 0 || cfg.Batch.QueueMS < 0 || cfg.Batch.RetryBaseMS < 1 || cfg.Batch.RetryMaxMS < cfg.Batch.RetryBaseMS {
+		return errors.New("batch concurrency, group_min_shared_bytes and queue_limit_ms must not be negative, and retry_max_ms must be at least retry_base_ms, which must be positive")
 	}
 	var deadline time.Time
 	if cfg.Batch.Deadline != "" {
@@ -86,6 +86,7 @@ func runBatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		RetryMax:    config.Milliseconds(cfg.Batch.RetryMaxMS),
 		Concurrency: cfg.Batch.Concurrency,
 		MinShared:   cfg.Batch.MinShared,
+		QueueLimit:  config.Milliseconds(cfg.Batch.QueueMS),
 	}, pending, func(outcome batch.Outcome) error {
 		if err := results.Record(outcome); err != nil {
 			return err

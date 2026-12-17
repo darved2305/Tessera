@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -167,5 +168,36 @@ func TestUnrelatedRequestsAreNotAFamily(t *testing.T) {
 	second, _ := o.next()
 	if first.CustomID != "x-0" || second.CustomID != "y-1" {
 		t.Fatalf("got %s and %s, want the two unrelated requests side by side", first.CustomID, second.CustomID)
+	}
+}
+
+func TestBatchStopsGrowingOnceRequestsQueue(t *testing.T) {
+	for limit, mostPeak := range map[time.Duration]int64{5 * time.Millisecond: 6, 0: 1000} {
+		slots := make(chan struct{}, 3)
+		var inFlight, peak, arrivals atomic.Int64
+		server := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			now := inFlight.Add(1)
+			defer inFlight.Add(-1)
+			for seen := peak.Load(); arrivals.Add(1) > 150 && now > seen && !peak.CompareAndSwap(seen, now); seen = peak.Load() {
+			}
+			arrived := time.Now()
+			slots <- struct{}{}
+			waited := time.Since(arrived)
+			time.Sleep(10 * time.Millisecond)
+			<-slots
+			w.Header().Set("Tessera-Queued-Ms", fmt.Sprint(waited.Milliseconds()))
+			w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+		})
+		got := run(t, server, Config{QueueLimit: limit}, items(t, 300))
+		if len(got) != 300 {
+			t.Fatalf("limit %v: %d of 300 answered", limit, len(got))
+		}
+		if limit > 0 && peak.Load() > mostPeak {
+			t.Fatalf("with a %v queue limit, %d requests were in flight for 3 slots in the second half", limit, peak.Load())
+		}
+		if limit == 0 && peak.Load() < 20 {
+			t.Fatalf("without a queue limit the batch stayed at %d in flight, the old behaviour grows", peak.Load())
+		}
+		t.Logf("queue limit %v: at most %d in flight for 3 slots in the second half", limit, peak.Load())
 	}
 }

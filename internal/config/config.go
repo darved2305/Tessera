@@ -38,6 +38,7 @@ type Batch struct {
 	RetryBaseMS int    `json:"retry_base_ms"`
 	RetryMaxMS  int    `json:"retry_max_ms"`
 	MinShared   int    `json:"group_min_shared_bytes"`
+	QueueMS     int    `json:"queue_limit_ms"`
 }
 
 type Serve struct {
@@ -257,7 +258,7 @@ func Default() Config {
 			TransferTimeoutMS: 10_000,
 		},
 		Status: Status{Coordinator: DefaultAddress, TimeoutMS: 5_000},
-		Batch:  Batch{API: "http://" + DefaultAPIAddress, RetryBaseMS: 250, RetryMaxMS: 10_000, MinShared: 1_024},
+		Batch:  Batch{API: "http://" + DefaultAPIAddress, RetryBaseMS: 250, RetryMaxMS: 10_000, MinShared: 1_024, QueueMS: 250},
 	}
 }
 

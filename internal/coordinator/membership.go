@@ -130,14 +130,23 @@ func (m *member) workSlots() int {
 	return int(m.status.GetTotalSlots()) - int(m.status.GetRestSlots())
 }
 
-func (m *member) workInUse() int {
+func (m *member) runningBackground() int {
 	background := 0
 	for _, running := range m.attempts {
 		if running.shape.background {
 			background++
 		}
 	}
+	return background
+}
+
+func (m *member) workInUse() int {
+	background := m.runningBackground()
 	return background + max(len(m.attempts)-background-int(m.status.GetRestSlots()), 0)
+}
+
+func (m *member) keptForConversations() int {
+	return max(int(m.status.GetRestSlots())-(len(m.attempts)-m.runningBackground()), 0)
 }
 
 func (m *membership) register(now time.Time, request registration, session sessionID, sequence uint64, offers chan attemptID, fence context.CancelCauseFunc) error {

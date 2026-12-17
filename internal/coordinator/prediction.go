@@ -116,6 +116,7 @@ func (m *membership) estimate(now time.Time, current *member, s shape) scheduler
 		PromptTokens:     int(fresh*m.tokensPerByte(s.digest)) + 1,
 		OutputTokens:     expected,
 		MostOutputTokens: longest,
+		Background:       s.background,
 	}
 }
 

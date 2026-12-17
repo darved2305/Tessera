@@ -544,3 +544,35 @@ func TestAnAnswerMarksItsWorkerWarmBeforeTheNextHeartbeat(t *testing.T) {
 		t.Fatal("a failed answer was recorded as remembered")
 	}
 }
+
+func TestBackgroundWorkWaitsForAFastWorkerInsteadOfASlowOne(t *testing.T) {
+	for _, rest := range []uint32{0, 1} {
+		m := newMembership(time.Hour, time.Hour, 10, 20)
+		for id, speed := range map[workerID]float64{"fast": 100, "slow": 10} {
+			r := request(id, "run", 1)
+			r.status = serving(1+rest, "d")
+			if id == "fast" {
+				r.status.RestSlots = rest
+			}
+			r.status.Speeds = []*tesserav1.Speed{{Concurrency: 1, PromptTokensPerSecond: 1000, GenerationTokensPerSecond: speed}}
+			mustRegister(t, m, start, r, sessionID(id))
+		}
+		wanted := shape{digest: "d", prefixes: []prefix.Boundary{{Key: prefix.Key{1}, Bytes: 40}}, maxTokens: 100, background: true}
+		place := func(now time.Time, w *waiter) *attempt {
+			return m.offer(now, scheduler.FastestFinish, m.candidates(now), w)
+		}
+		if first := place(start, &waiter{shape: wanted}); first == nil || first.worker != "fast" {
+			t.Fatalf("rest %d: got %+v", rest, first)
+		}
+		second := &waiter{shape: wanted}
+		if early := place(start, second); early != nil {
+			t.Fatalf("rest %d: background work went to %s although the fast worker is free in a second", rest, early.worker)
+		}
+		if late := place(start.Add(30*time.Second), second); late == nil || late.worker != "slow" {
+			t.Fatalf("rest %d: background work kept waiting for a worker that never became free: %+v", rest, late)
+		}
+		if got := m.members["fast"].workInUse(); got != 1 {
+			t.Fatalf("rest %d: the fast worker runs %d background requests, want 1", rest, got)
+		}
+	}
+}

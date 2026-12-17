@@ -18,6 +18,7 @@ type Work struct {
 	OutputTokens     int
 	MostOutputTokens int
 	ForgottenTokens  float64
+	Background       bool
 }
 
 type Worker struct {
@@ -27,6 +28,7 @@ type Worker struct {
 	LastAssigned time.Time
 	Profile      *Profile
 	Cutoff       time.Duration
+	Kept         int
 
 	free     []time.Duration
 	assigned int
@@ -38,6 +40,9 @@ type Choice struct {
 	Wait   time.Duration
 	Finish time.Duration
 	Cost   time.Duration
+
+	slot       int
+	background bool
 }
 
 func Prepare(workers []*Worker) {
@@ -68,7 +73,8 @@ func Choose(policy Policy, workers []*Worker, work func(*Worker) (Work, bool)) (
 		if !eligible {
 			continue
 		}
-		candidate := Choice{Worker: worker, Wait: worker.free[0]}
+		slot := worker.firstSlot(request)
+		candidate := Choice{Worker: worker, Wait: worker.free[slot], slot: slot, background: request.Background}
 		candidate.Finish = candidate.Wait + worker.serviceTime(request)
 		candidate.Cost = candidate.Finish + worker.delayToOthers(request)
 		if !worker.fitsCutoff(candidate.Wait, request) {
@@ -82,9 +88,19 @@ func Choose(policy Policy, workers []*Worker, work func(*Worker) (Work, bool)) (
 }
 
 func (c Choice) Commit() {
-	c.Worker.free[0] = max(c.Finish, time.Millisecond)
+	c.Worker.free[c.slot] = max(c.Finish, time.Millisecond)
 	slices.Sort(c.Worker.free)
 	c.Worker.assigned++
+	if !c.background && c.Worker.Kept > 0 {
+		c.Worker.Kept--
+	}
+}
+
+func (w *Worker) firstSlot(work Work) int {
+	if !work.Background {
+		return 0
+	}
+	return min(w.Kept, len(w.free)-1)
 }
 
 func (w *Worker) serviceTime(work Work) time.Duration {
@@ -164,4 +180,4 @@ func seconds(value float64) time.Duration {
 	return time.Duration(min(value, time.Hour.Seconds()) * float64(time.Second))
 }
 
-func (w *Worker) Busy() bool { return w.Slots == 0 || w.free[0] > 0 }
+func (w *Worker) BusyFor(work Work) bool { return w.Slots == 0 || w.free[w.firstSlot(work)] > 0 }

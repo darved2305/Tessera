@@ -542,6 +542,7 @@ func (m *membership) candidates(now time.Time) candidates {
 			Remaining:    current.remaining(now),
 			LastAssigned: current.lastAssigned,
 			Profile:      current.profile,
+			Kept:         current.keptForConversations(),
 		}
 		found.workers = append(found.workers, worker)
 		found.members[worker] = current
@@ -553,8 +554,7 @@ func (m *membership) candidates(now time.Time) candidates {
 func (m *membership) offer(now time.Time, policy scheduler.Policy, available candidates, w *waiter) *attempt {
 	work := func(worker *scheduler.Worker) (scheduler.Work, bool) {
 		current := available.members[worker]
-		if !current.active() || !current.serves(w.shape.digest) || !current.answers(w.shape.api) || !m.approvals.allows(w.shape.digest) || current.failedSinceHeartbeat(w.failures) || m.holds(now, current, w.shape) ||
-			w.shape.background && current.workInUse() >= current.workSlots() {
+		if !current.active() || !current.serves(w.shape.digest) || !current.answers(w.shape.api) || !m.approvals.allows(w.shape.digest) || current.failedSinceHeartbeat(w.failures) || m.holds(now, current, w.shape) {
 			return scheduler.Work{}, false
 		}
 		return m.estimate(now, current, w.shape), true
@@ -565,10 +565,8 @@ func (m *membership) offer(now time.Time, policy scheduler.Policy, available can
 	}
 	if choice.Wait > 0 {
 		idle, found := scheduler.Choose(policy, available.workers, func(worker *scheduler.Worker) (scheduler.Work, bool) {
-			if worker.Busy() {
-				return scheduler.Work{}, false
-			}
-			return work(worker)
+			request, eligible := work(worker)
+			return request, eligible && !worker.BusyFor(request)
 		})
 		if found && w.patience.IsZero() {
 			w.patience = now.Add(choice.Wait + idle.Finish)
@@ -580,6 +578,10 @@ func (m *membership) offer(now time.Time, policy scheduler.Policy, available can
 		choice = idle
 	}
 	chosen := available.members[choice.Worker]
+	if w.shape.background && chosen.workInUse() >= chosen.workSlots() {
+		choice.Commit()
+		return nil
+	}
 	estimate := m.estimate(now, chosen, w.shape)
 	if m.waitsForBackground(now, chosen, w, estimate) {
 		return nil

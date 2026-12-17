@@ -222,3 +222,40 @@ func TestDelayToOthersDecides(t *testing.T) {
 		t.Fatal("a conversation was pushed out although an equal worker had room")
 	}
 }
+
+func TestBackgroundWorkBooksAWorkSlot(t *testing.T) {
+	w := worker("a", 3, 1000, 10, 2*time.Second, 5*time.Second)
+	w.Kept = 1
+	Prepare([]*Worker{w})
+	all := []*Worker{w}
+	pick := func(work Work) Choice {
+		choice, found := Choose(FastestFinish, all, func(*Worker) (Work, bool) { return work, true })
+		if !found {
+			t.Fatal("no worker was chosen")
+		}
+		return choice
+	}
+	background := pick(Work{OutputTokens: 10, Background: true})
+	if background.Wait != 2*time.Second {
+		t.Fatalf("background work waits %v, want the 2 s until a work slot frees", background.Wait)
+	}
+	background.Commit()
+	if conversation := pick(Work{OutputTokens: 10}); conversation.Wait != 0 {
+		t.Fatalf("a conversation waits %v after background work was booked, want the idle rest slot", conversation.Wait)
+	}
+}
+
+func TestConversationInARestSlotLeavesFewerKept(t *testing.T) {
+	w := worker("a", 2, 1000, 10, 3*time.Second)
+	w.Kept = 1
+	Prepare([]*Worker{w})
+	all := []*Worker{w}
+	pick := func(work Work) Choice {
+		choice, _ := Choose(FastestFinish, all, func(*Worker) (Work, bool) { return work, true })
+		return choice
+	}
+	pick(Work{OutputTokens: 100}).Commit()
+	if background := pick(Work{OutputTokens: 10, Background: true}); background.Wait != 3*time.Second {
+		t.Fatalf("background work waits %v, want the 3 s until its own slot frees", background.Wait)
+	}
+}

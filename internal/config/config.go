@@ -193,7 +193,7 @@ func Default() Config {
 			Policy:                "fastest_finish",
 			LearningWindow:        20,
 			QueueTimeoutMS:        300_000,
-			MaxHeadStartMS:        20_000,
+			MaxHeadStartMS:        3_000,
 			MaxHoldMS:             60_000,
 			OfferTimeoutMS:        1_000,
 			KeptTurns:             256,
